@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 
+export interface FullStudioSceneOptions {
+  isSoftwareGl?: boolean;
+  maxAnisotropy?: number;
+}
+
 export interface FullStudioSceneComponents {
   root: THREE.Group;
   floor: THREE.Mesh;
@@ -15,7 +20,10 @@ export interface FullStudioSceneComponents {
   archStand: THREE.Group;
 }
 
-export function buildFullStudioScene(): FullStudioSceneComponents {
+export function buildFullStudioScene(
+  options: FullStudioSceneOptions = {}
+): FullStudioSceneComponents {
+  const isSoftwareGl = Boolean(options.isSoftwareGl);
   const root = new THREE.Group();
 
   // Procedural subtle marble texture for floor
@@ -45,6 +53,9 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(4, 3);
+    if (options.maxAnisotropy && options.maxAnisotropy > 1) {
+      tex.anisotropy = options.maxAnisotropy;
+    }
     return tex;
   }
 
@@ -80,8 +91,9 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
   const floorMat = new THREE.MeshStandardMaterial({
     map: createMarbleTexture(),
-    roughness: 0.42,
+    roughness: 0.38,
     metalness: 0.02,
+    envMapIntensity: 0,
     color: 0xffffff,
   });
 
@@ -90,32 +102,38 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     color: 0xffffff,
     roughness: 0.94,
     metalness: 0,
+    envMapIntensity: 0,
   });
 
   const plasterMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.6,
+    roughness: 0.56,
     metalness: 0.02,
+    envMapIntensity: 0,
   });
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xd4af37,
-    metalness: 0.85,
-    roughness: 0.22,
+    metalness: 0.9,
+    roughness: 0.18,
+    envMapIntensity: 1.1,
   });
 
   const blackIronMat = new THREE.MeshStandardMaterial({
     color: 0x1e2024,
-    roughness: 0.45,
-    metalness: 0.6,
+    roughness: 0.36,
+    metalness: 0.72,
+    envMapIntensity: 0.85,
   });
 
   const cushionMat = new THREE.MeshStandardMaterial({
     color: 0xf8f5ee,
     roughness: 0.8,
+    envMapIntensity: 0,
   });
 
   // 1. Studio Floor & Widescreen Cyclorama Wall
+
   const floorGeo = new THREE.PlaneGeometry(36, 28);
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.rotation.x = -Math.PI / 2;
@@ -244,7 +262,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
     const innerDark = new THREE.Mesh(
       new THREE.BoxGeometry(2.0, 2.1, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xd8dce3, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0xd8dce3, roughness: 0.9, envMapIntensity: 0 })
     );
     innerDark.position.set(0, 1.05, -0.2);
     group.add(innerDark);
@@ -287,11 +305,12 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      transmission: 0.85,
-      opacity: 1,
+      transmission: isSoftwareGl ? 0 : 0.85,
+      opacity: isSoftwareGl ? 0.35 : 1,
       transparent: true,
       roughness: 0.1,
       ior: 1.5,
+      envMapIntensity: 0.45,
     });
     const glass = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.52, 0.34), glassMat);
     glass.position.y = 0.34;
@@ -305,7 +324,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
     const candle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.06, 0.22, 12),
-      new THREE.MeshStandardMaterial({ color: 0xfffaed })
+      new THREE.MeshStandardMaterial({ color: 0xfffaed, envMapIntensity: 0 })
     );
     candle.position.y = 0.19;
     candle.castShadow = true;
@@ -328,7 +347,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
     const vase = new THREE.Mesh(
       new THREE.CylinderGeometry(0.2, 0.15, 0.32, 16),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, envMapIntensity: 0 })
     );
     vase.position.y = 0.16;
     vase.castShadow = true;
@@ -337,7 +356,11 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     const bloomGeo = new THREE.DodecahedronGeometry(0.055, 0);
     const bloomMatrix = new THREE.Matrix4();
     colors.forEach((col, colorIndex) => {
-      const bloomMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 });
+      const bloomMat = new THREE.MeshStandardMaterial({
+        color: col,
+        roughness: 0.6,
+        envMapIntensity: 0,
+      });
       const blooms = new THREE.InstancedMesh(bloomGeo, bloomMat, 4);
       let instanceIndex = 0;
       for (let i = colorIndex; i < 18; i += colors.length) {
@@ -359,7 +382,12 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
   // 7. Bird Cage
   function createBirdCage(): THREE.Group {
     const group = new THREE.Group();
-    const whiteWire = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.2 });
+    const whiteWire = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.4,
+      metalness: 0.2,
+      envMapIntensity: 0,
+    });
 
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 16), whiteWire);
     group.add(base);
@@ -373,7 +401,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
 
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(0.28, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, envMapIntensity: 0 })
     );
     dome.position.y = 0.52;
     group.add(dome);
@@ -384,7 +412,11 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
   // 8. Arch Stand with Floral Vine
   function createArchStand(): THREE.Group {
     const group = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xf4f7fa,
+      roughness: 0.5,
+      envMapIntensity: 0,
+    });
 
     const postGeo = new THREE.CylinderGeometry(0.03, 0.03, 4.0, 8);
     const left = new THREE.Mesh(postGeo, mat);
@@ -400,8 +432,16 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     group.add(arch);
 
     // Blue and green floral vines
-    const blueMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.6 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.7 });
+    const blueMat = new THREE.MeshStandardMaterial({
+      color: 0x60a5fa,
+      roughness: 0.6,
+      envMapIntensity: 0,
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      roughness: 0.7,
+      envMapIntensity: 0,
+    });
     for (let i = 0; i < 16; i++) {
       const isFlower = i % 2 === 0;
       const dot = new THREE.Mesh(new THREE.DodecahedronGeometry(isFlower ? 0.08 : 0.06, 0), isFlower ? blueMat : leafMat);

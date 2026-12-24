@@ -1,5 +1,5 @@
-import React, { useState, useCallback, useEffect } from 'react';
-import { Eye, EyeOff, Moon, PanelLeftClose, PanelLeftOpen, Sun, Type } from 'lucide-react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { Eye, EyeOff, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, Sun, Type } from 'lucide-react';
 import { AudioAnalyzer } from './audio/AudioAnalyzer';
 import { StudioCanvas } from './components/StudioCanvas';
 import { LightingConsole } from './components/LightingConsole';
@@ -264,14 +264,184 @@ export default function App() {
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
 
+  const manualSnapshotRef = useRef<{
+    level: LightLevel;
+    vibe: LightingVibe;
+    fadeDurationMs: number;
+  } | null>(null);
+  const lastLevelJumpRef = useRef(0);
+  const lastVibeJumpRef = useRef(0);
+  const highEnergySinceRef = useRef<number | null>(null);
+  const lastBeatVibeRef = useRef(-1);
+  const lastPhaseRef = useRef<AudioAnalysisFrame['phase']>('intro');
+  const vibeCycleIndexRef = useRef(0);
+  const autoJumpActiveRef = useRef(false);
+  const studioStateRef = useRef(studioState);
+  studioStateRef.current = studioState;
+
+  const autoJumpActive =
+    studioState.audioSyncOn &&
+    audioPlaying &&
+    (studioState.audioProfile.preset === 'cinematicContrast' ||
+      studioState.audioProfile.preset === 'stageGroove');
+
+  useEffect(() => {
+    if (autoJumpActive && !autoJumpActiveRef.current) {
+      // Save manual options before automatic beat mode starts updating them
+      manualSnapshotRef.current = {
+        level: studioStateRef.current.level,
+        vibe: studioStateRef.current.vibe,
+        fadeDurationMs: studioStateRef.current.fadeDurationMs,
+      };
+      lastLevelJumpRef.current = 0;
+      lastVibeJumpRef.current = 0;
+      highEnergySinceRef.current = null;
+      lastBeatVibeRef.current = -1;
+    } else if (!autoJumpActive && autoJumpActiveRef.current) {
+      // Restore manual level, vibe, and fade when disabling sync, pausing, or returning to Default
+      const snapshot = manualSnapshotRef.current;
+      manualSnapshotRef.current = null;
+      highEnergySinceRef.current = null;
+      if (snapshot) {
+        setStudioState((prev) => ({
+          ...prev,
+          level: snapshot.level,
+          vibe: snapshot.vibe,
+          fadeDurationMs: snapshot.fadeDurationMs,
+        }));
+      }
+    }
+    autoJumpActiveRef.current = autoJumpActive;
+  }, [autoJumpActive]);
+
   const handleAudioPlaybackChange = useCallback((playing: boolean) => {
     setAudioPlaying(playing);
   }, []);
+
   const handleAudioAnalysis = useCallback((analysis: AudioAnalysisFrame) => {
     setAudioAnalysis({ ...analysis });
+
+    const current = studioStateRef.current;
+    const preset = current.audioProfile.preset;
+    if (
+      !current.audioSyncOn ||
+      !autoJumpActiveRef.current ||
+      (preset !== 'cinematicContrast' && preset !== 'stageGroove')
+    ) {
+      return;
+    }
+
+    const now = performance.now();
+    const smoothVibes: LightingVibe[] = ['warm', 'neutral', 'cool', 'sunset'];
+    const dynamicVibes: LightingVibe[] = ['cool', 'warm', 'sunset', 'neutral'];
+
+    let nextLevel: LightLevel | null = null;
+    let nextVibe: LightingVibe | null = null;
+    let nextFadeMs: number | null = null;
+
+    if (preset === 'cinematicContrast') {
+      // Êm dịu (Smooth / Soft Vibe)
+      if (analysis.energy >= 0.66) {
+        if (highEnergySinceRef.current === null) highEnergySinceRef.current = now;
+      } else {
+        highEnergySinceRef.current = null;
+      }
+
+      const sustainedHigh =
+        highEnergySinceRef.current !== null && now - highEnergySinceRef.current >= 2200;
+
+      if (now - lastLevelJumpRef.current >= 1500) {
+        const targetLevel: LightLevel = sustainedHigh
+          ? 'bright'
+          : analysis.energy < 0.36
+            ? 'dark'
+            : 'medium';
+        if (targetLevel !== current.level) {
+          nextLevel = targetLevel;
+          lastLevelJumpRef.current = now;
+        }
+      }
+
+      const phaseChanged = analysis.phase !== lastPhaseRef.current;
+      const beatReady =
+        analysis.beatCount > 0 &&
+        analysis.beatCount !== lastBeatVibeRef.current &&
+        analysis.beatCount % 6 === 0;
+      if (now - lastVibeJumpRef.current >= 2800 && (phaseChanged || beatReady)) {
+        vibeCycleIndexRef.current = (vibeCycleIndexRef.current + 1) % smoothVibes.length;
+        const targetVibe = smoothVibes[vibeCycleIndexRef.current];
+        if (targetVibe !== current.vibe) {
+          nextVibe = targetVibe;
+          nextFadeMs = 1400;
+          lastVibeJumpRef.current = now;
+          lastBeatVibeRef.current = analysis.beatCount;
+        }
+      }
+    } else {
+      // Linh hoạt (Dynamic / Flexible Vibe)
+      if (now - lastLevelJumpRef.current >= 850) {
+        const isDropBurst =
+          analysis.phase === 'drop' || analysis.bass > 0.56 || analysis.beatStrength > 0.62;
+        const isRestOrBuild = analysis.energy < 0.38 || analysis.phase === 'intro';
+        const targetLevel: LightLevel = isDropBurst
+          ? 'bright'
+          : isRestOrBuild
+            ? 'dark'
+            : 'medium';
+        if (targetLevel !== current.level) {
+          nextLevel = targetLevel;
+          lastLevelJumpRef.current = now;
+        }
+      }
+
+      const strongBarBeat =
+        analysis.beatCount > 0 &&
+        analysis.beatCount !== lastBeatVibeRef.current &&
+        (analysis.beatCount % 4 === 0 ||
+          (analysis.phase === 'drop' && analysis.beatCount % 2 === 0));
+      if (now - lastVibeJumpRef.current >= 1500 && strongBarBeat) {
+        vibeCycleIndexRef.current = (vibeCycleIndexRef.current + 1) % dynamicVibes.length;
+        const targetVibe = dynamicVibes[vibeCycleIndexRef.current];
+        if (targetVibe !== current.vibe) {
+          nextVibe = targetVibe;
+          nextFadeMs = 320;
+          lastVibeJumpRef.current = now;
+          lastBeatVibeRef.current = analysis.beatCount;
+        }
+      }
+    }
+
+    lastPhaseRef.current = analysis.phase;
+
+    if (nextLevel !== null || nextVibe !== null) {
+      setStudioState((prev) => ({
+        ...prev,
+        ...(nextLevel !== null ? { level: nextLevel } : {}),
+        ...(nextVibe !== null ? { vibe: nextVibe } : {}),
+        ...(nextFadeMs !== null ? { fadeDurationMs: nextFadeMs } : {}),
+      }));
+    }
   }, []);
 
+  const handleQuickPlayToggle = useCallback(async () => {
+    if (!audioAnalyzer) return;
+    if (!audioAnalyzer.hasTrack) {
+      setControlsVisible(true);
+      return;
+    }
+    if (audioPlaying) {
+      audioAnalyzer.pause();
+    } else {
+      try {
+        await audioAnalyzer.play();
+      } catch {
+        setControlsVisible(true);
+      }
+    }
+  }, [audioAnalyzer, audioPlaying]);
+
   const handleReset = useCallback(() => {
+    manualSnapshotRef.current = null;
     setStudioState(INITIAL_STUDIO_STATE);
   }, []);
 
@@ -392,6 +562,7 @@ export default function App() {
             fps={fps}
             audioAnalyzer={audioAnalyzer}
             audioAnalysis={audioAnalysis}
+            audioPlaying={audioPlaying}
             onAudioAnalysis={handleAudioAnalysis}
             onAudioPlaybackChange={handleAudioPlaybackChange}
             onRequestClose={() => setControlsVisible(false)}
@@ -432,6 +603,31 @@ export default function App() {
 
         {!allUiHidden ? (
           <div className="absolute right-3 top-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1.5 sm:right-5 sm:top-4 sm:gap-2">
+            <button
+              type="button"
+              onClick={handleQuickPlayToggle}
+              aria-pressed={audioPlaying}
+              title={
+                audioAnalyzer?.hasTrack
+                  ? audioPlaying
+                    ? 'Tạm dừng nhạc'
+                    : 'Phát nhạc đồng bộ đèn'
+                  : 'Mở bảng điều khiển để chọn file nhạc/video'
+              }
+              className={`flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-xs font-semibold shadow-sm backdrop-blur-md transition-all active:scale-[0.98] sm:px-3 ${
+                audioPlaying
+                  ? 'border-amber-500/70 bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  : 'border-slate-900/10 bg-white/80 text-slate-700 hover:bg-white hover:text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+              }`}
+            >
+              {audioPlaying ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>{audioPlaying ? 'Tạm dừng' : 'Phát nhạc'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setControlsVisible((visible) => !visible)}

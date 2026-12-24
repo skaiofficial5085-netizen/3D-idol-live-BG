@@ -72,6 +72,8 @@ interface SpotlightFixture {
   backdropHaloMaterial: THREE.SpriteMaterial | null;
   targetBackdropHaloOpacity: number;
   startBackdropHaloOpacity: number;
+  scatteringMesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  scatteringMaterial: THREE.ShaderMaterial;
   phase: number;
 }
 
@@ -83,6 +85,44 @@ interface BackdropFixtureModel {
   glowMaterial: THREE.SpriteMaterial;
 }
 
+const VOLUMETRIC_SCATTER_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+
+  void main() {
+    vUv = uv;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vViewNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPosition.xyz);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const VOLUMETRIC_SCATTER_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uTime;
+  uniform float uScattering;
+  uniform float uPhase;
+
+  varying vec2 vUv;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+
+  void main() {
+    float axial = 1.0 - vUv.y;
+    float edgeSoftness = pow(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1.7);
+    float nearFade = smoothstep(0.0, 0.08, axial);
+    float farFade = pow(clamp(1.0 - axial, 0.0, 1.0), 1.45) * smoothstep(1.0, 0.72, axial);
+    float dustWave = 0.88 + 0.12 * sin(axial * 14.0 - uTime * 1.4 + uPhase * 3.0) * cos(vUv.x * 18.84955 + uTime * 0.65);
+    float scatterBoost = mix(1.0, dustWave * (0.94 + uScattering * 0.28), 0.75);
+    float alpha = clamp(edgeSoftness * nearFade * farFade * scatterBoost * uOpacity, 0.0, 0.11);
+    if (alpha <= 0.001) discard;
+    gl_FragColor = vec4(uColor, alpha);
+  }
+`;
+
 const FIXTURE_SPECS: FixtureSpec[] = [
   {
     id: 'cross-key',
@@ -92,7 +132,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.43,
     penumbra: 0.72,
     distance: 15,
-    intensities: { dark: 230, medium: 125, bright: 150 },
+    intensities: { dark: 230, medium: 145, bright: 155 },
     baseColor: 0xf8fbff,
     castsShadow: true,
     phase: 0,
@@ -106,7 +146,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.5,
     penumbra: 0.88,
     distance: 18,
-    intensities: { dark: 115, medium: 82, bright: 72 },
+    intensities: { dark: 115, medium: 96, bright: 64 },
     baseColor: 0xeaf4ff,
     phase: 0.65,
   },
@@ -118,7 +158,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.58,
     penumbra: 0.88,
     distance: 16,
-    intensities: { dark: 0, medium: 36, bright: 60 },
+    intensities: { dark: 0, medium: 24, bright: 46 },
     baseColor: 0xf5f8ff,
     phase: 1.2,
   },
@@ -130,7 +170,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.82,
     penumbra: 0.92,
     distance: 13,
-    intensities: { dark: 100, medium: 125, bright: 160 },
+    intensities: { dark: 100, medium: 98, bright: 118 },
     baseColor: 0xffffff,
     phase: 2.1,
   },
@@ -142,7 +182,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.68,
     penumbra: 0.96,
     distance: 15,
-    intensities: { dark: 18, medium: 30, bright: 42 },
+    intensities: { dark: 18, medium: 22, bright: 28 },
     baseColor: 0xf6f8ff,
     phase: 2.45,
   },
@@ -154,7 +194,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.39,
     penumbra: 0.68,
     distance: 11,
-    intensities: { dark: 160, medium: 68, bright: 42 },
+    intensities: { dark: 160, medium: 86, bright: 38 },
     baseColor: 0xfff6e8,
     phase: 2.8,
   },
@@ -166,7 +206,7 @@ const FIXTURE_SPECS: FixtureSpec[] = [
     angle: 0.39,
     penumbra: 0.68,
     distance: 11,
-    intensities: { dark: 160, medium: 68, bright: 42 },
+    intensities: { dark: 160, medium: 86, bright: 38 },
     baseColor: 0xfff6e8,
     phase: 3.7,
   },
@@ -189,21 +229,21 @@ const BACKDROP_ANGLE_MIN = Math.PI / 8;
 const BACKDROP_ANGLE_MAX = Math.PI / 3;
 const LEVEL_EXPOSURE: Record<LightLevel, number> = {
   dark: 0.68,
-  medium: 0.9,
-  bright: 1.18,
+  medium: 0.85,
+  bright: 0.96,
 };
 
 const LEVEL_AMBIENT: Record<LightLevel, [number, number]> = {
   dark: [0.025, 0.025],
-  medium: [0.17, 0.2],
-  bright: [0.28, 0.3],
+  medium: [0.09, 0.11],
+  bright: [0.19, 0.22],
 };
 
 const LEVEL_BACKGROUND: Record<LightingVibe, Record<LightLevel, number>> = {
-  neutral: { dark: 0x0b111a, medium: 0x87909b, bright: 0xf8f9fb },
-  warm: { dark: 0x1b100d, medium: 0x938176, bright: 0xfaf3ea },
-  cool: { dark: 0x091624, medium: 0x788a9d, bright: 0xf0f6fb },
-  sunset: { dark: 0x20110a, medium: 0x92755e, bright: 0xf8ede2 },
+  neutral: { dark: 0x0b111a, medium: 0x464e58, bright: 0xf8f9fb },
+  warm: { dark: 0x1b100d, medium: 0x52453d, bright: 0xfaf3ea },
+  cool: { dark: 0x091624, medium: 0x3b4c5e, bright: 0xf0f6fb },
+  sunset: { dark: 0x20110a, medium: 0x543f32, bright: 0xf8ede2 },
 };
 
 const GROUP_ON: Record<FixtureGroup, keyof LuxuryStudioState> = {
@@ -262,6 +302,10 @@ export class LightingManager {
   private readonly audioCoolColor = new THREE.Color(0x9ec6f2);
   private readonly audioAccentColor = new THREE.Color(0xfff4e0);
   private readonly audioTempColor = new THREE.Color();
+  private readonly audioDarkWashColor = new THREE.Color();
+  private readonly coneForward = new THREE.Vector3(0, 0, 1);
+  private readonly coneDirection = new THREE.Vector3();
+  private readonly sharedScatteringConeGeo: THREE.ConeGeometry;
   private audioColorPhase = 0;
   private audioProfile: AudioSyncProfile = createDefaultAudioProfile('luxuryBright');
   private audioLastElapsed = 0;
@@ -273,11 +317,13 @@ export class LightingManager {
   private startAmbient = 0;
   private startHemisphere = 0;
   private startExposure = LEVEL_EXPOSURE.bright;
+  private startEnvIntensity = 0.02;
   private startLantern = 0;
   private startFogDensity = 0.008;
   private targetAmbient = 0;
   private targetHemisphere = 0;
   private targetExposure = LEVEL_EXPOSURE.bright;
+  private targetEnvIntensity = 0.02;
   private targetLantern = 0;
   private targetFogDensity = 0.008;
   private targetBackdropPower = 0;
@@ -347,6 +393,10 @@ export class LightingManager {
     this.panelTexture = createDiffusedPanelTexture();
     this.anamorphicTexture = createAnamorphicFlareTexture();
     this.camera.updateMatrixWorld();
+
+    this.sharedScatteringConeGeo = new THREE.ConeGeometry(1, 1, 24, 1, true);
+    this.sharedScatteringConeGeo.translate(0, -0.5, 0);
+    this.sharedScatteringConeGeo.rotateX(-Math.PI / 2);
 
     this.setupRenderer();
     this.lightRig.name = 'Floating studio light fixtures and light sources';
@@ -419,7 +469,28 @@ export class LightingManager {
     beam.visible = false;
     effectRoot.add(beam);
 
-    this.lightRig.add(light, light.target, effectRoot);
+    const scatteringMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(spec.baseColor) },
+        uOpacity: { value: 0 },
+        uTime: { value: 0 },
+        uScattering: { value: 0.4 },
+        uPhase: { value: spec.phase },
+      },
+      vertexShader: VOLUMETRIC_SCATTER_VERTEX_SHADER,
+      fragmentShader: VOLUMETRIC_SCATTER_FRAGMENT_SHADER,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const scatteringMesh = new THREE.Mesh(this.sharedScatteringConeGeo, scatteringMaterial);
+    scatteringMesh.name = `${spec.id} volumetric scattering cone`;
+    scatteringMesh.visible = false;
+    scatteringMesh.frustumCulled = false;
+
+    this.lightRig.add(light, light.target, effectRoot, scatteringMesh);
 
     const targetColor = new THREE.Color(spec.baseColor);
     const fixture: SpotlightFixture = {
@@ -459,6 +530,8 @@ export class LightingManager {
       backdropHaloMaterial: null,
       targetBackdropHaloOpacity: 0,
       startBackdropHaloOpacity: 0,
+      scatteringMesh,
+      scatteringMaterial,
       phase: spec.phase,
     };
 
@@ -737,8 +810,14 @@ export class LightingManager {
     this.targetAmbient = state.ambientLightOn ? ambient : 0;
     this.targetHemisphere = state.ambientLightOn ? hemisphere : 0;
     this.targetExposure = LEVEL_EXPOSURE[state.level];
+    this.targetEnvIntensity =
+      !state.ambientLightOn || state.level === 'dark'
+        ? 0.02
+        : state.level === 'medium'
+          ? 0.14
+          : 0.3;
     this.targetLantern = state.lanternLightOn
-      ? state.level === 'dark' ? 0.45 : state.level === 'medium' ? 0.65 : 0.8
+      ? state.level === 'dark' ? 0.45 : state.level === 'medium' ? 0.62 : 0.72
       : 0;
     this.autoCycleOn = state.autoCycleOn;
     this.showBeams = state.lightBeamsOn;
@@ -761,8 +840,9 @@ export class LightingManager {
     const fillLightIntensity = state.fillLightOn && state.level !== 'dark'
       ? FIXTURE_SPECS.find((spec) => spec.group === 'fill')?.intensities[state.level] ?? 0
       : 0;
+    const mediumHazeBonus = state.level === 'medium' && state.lightBeamsOn ? 0.0009 : 0;
     this.targetFogDensity =
-      0.008 + (topLightIntensity / 42) * 0.0006 + (fillLightIntensity / 60) * 0.0002;
+      0.008 + mediumHazeBonus + (topLightIntensity / 42) * 0.0005 + (fillLightIntensity / 60) * 0.0002;
 
     const background = LEVEL_BACKGROUND[state.vibe][state.level];
     this.backgroundColorTarget.setHex(background);
@@ -804,10 +884,10 @@ export class LightingManager {
       const targetOutput = fixture.group === 'backdrop'
         ? fixture.targetPowerLumens
         : fixture.targetIntensity;
-      const beamOpacity = state.level === 'dark' ? 0.22 : state.level === 'medium' ? 0.14 : 0.09;
+      const beamOpacity = state.level === 'dark' ? 0.18 : state.level === 'medium' ? 0.135 : 0.045;
       fixture.targetBeamOpacity =
         this.showBeams && targetOutput > 0.002
-          ? fixture.group === 'backdrop' ? 0.06 : beamOpacity
+          ? fixture.group === 'backdrop' ? 0.04 : beamOpacity
           : 0;
       fixture.targetSourceGlowOpacity =
         fixture.group === 'top' && fixture.targetIntensity > 0.002
@@ -834,6 +914,7 @@ export class LightingManager {
     this.startHemisphere = this.hemisphereLight.intensity;
     this.startLantern = this.lanternPointLight.intensity;
     this.startExposure = this.renderer.toneMappingExposure;
+    this.startEnvIntensity = this.scene.environmentIntensity;
     this.startBackgroundColor.copy(this.scene.background as THREE.Color);
     this.startFogColor.copy(this.fog.color);
     this.startFogDensity = this.fog.density;
@@ -863,6 +944,7 @@ export class LightingManager {
       Math.abs(this.startHemisphere - this.targetHemisphere) > 0.002 ||
       Math.abs(this.startLantern - this.targetLantern) > 0.002 ||
       Math.abs(this.startExposure - this.targetExposure) > 0.002 ||
+      Math.abs(this.startEnvIntensity - this.targetEnvIntensity) > 0.002 ||
       Math.abs(this.startFogDensity - this.targetFogDensity) > 0.00001 ||
       Math.abs(this.startDustOpacity - this.targetDustOpacity) > 0.002 ||
       this.colorIsChanging(this.startBackgroundColor, this.backgroundColorTarget) ||
@@ -1072,6 +1154,7 @@ export class LightingManager {
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
     this.updateAudioGroupResponses(deltaSeconds);
     this.applyAudioOverlay(elapsedSeconds, nowMs);
+    this.syncScatteringCones(elapsedSeconds);
     if (!this.audioActive && this.audioBlend <= 0.002) {
       this.audioFrame = null;
       for (const id of AUDIO_LIGHT_IDS) this.audioChannelLevels[id] = 0;
@@ -1087,10 +1170,100 @@ export class LightingManager {
       this.transitionActive ||
       this.autoCycleOn ||
       animateDust ||
+      this.showBeams ||
+      this.audioBlend > 0.002 ||
       Math.abs(this.audioBlendTarget - this.audioBlend) > 0.002 ||
       this.audioBeatPulse > 0.002 ||
       this.audioAimReturning
     );
+  }
+
+  public getBloomPulse(): number {
+    const beamFactor = this.showBeams && this.level !== 'bright' ? 0.5 : 0;
+    if (this.audioBlend <= 0.002 || !this.audioFrame) {
+      return beamFactor * 0.25;
+    }
+    const sig = (this.getAudioSignalById('rim') + this.getAudioSignalById('key')) * 0.5;
+    return THREE.MathUtils.clamp(
+      beamFactor * 0.2 + (sig * 0.4 + this.audioBeatPulse * 0.35) * this.audioBlend,
+      0,
+      1
+    );
+  }
+
+  private syncScatteringCones(elapsedSeconds: number) {
+    const blend = this.audioBlend;
+    const isDynamicAudioMode =
+      this.audioActive &&
+      blend > 0.002 &&
+      this.audioProfile.preset !== 'luxuryBright';
+    const atmosphereScatter = this.audioProfile.atmosphere.beamBoost;
+    const levelWeight = this.level === 'dark' ? 0.68 : this.level === 'medium' ? 0.44 : 0.22;
+
+    for (const fixture of this.fixtures) {
+      const id = fixture.group as AudioLightId;
+      const sig = this.audioActive ? this.getAudioSignalById(id) : 0;
+      const cfg = this.audioProfile.channels[id];
+      const beamOpacity = fixture.beam.visible ? fixture.beamMaterial.opacity : 0;
+
+      let scatterOpacity = 0;
+      if (this.showBeams && fixture.light.visible && beamOpacity > 0.002) {
+        const groupWeight =
+          fixture.group === 'top' || fixture.group === 'fill'
+            ? 0.2
+            : fixture.group === 'backdrop'
+              ? 0.28
+              : 0.52;
+        scatterOpacity = beamOpacity * groupWeight * levelWeight;
+      } else if (
+        isDynamicAudioMode &&
+        fixture.light.visible &&
+        (fixture.group === 'key' ||
+          fixture.group === 'corner' ||
+          fixture.group === 'rim' ||
+          fixture.group === 'columns')
+      ) {
+        const audioLevelScale = this.level === 'medium' ? 0.34 : levelWeight;
+        scatterOpacity =
+          (0.014 + sig * 0.032 + this.audioBeatPulse * 0.015) *
+          audioLevelScale *
+          blend;
+      }
+
+      if (scatterOpacity <= 0.002 || !fixture.light.visible) {
+        fixture.scatteringMesh.visible = false;
+        fixture.scatteringMaterial.uniforms.uOpacity.value = 0;
+        continue;
+      }
+
+      const beamDistance = fixture.light.position.distanceTo(fixture.target.position);
+      const coneRadius = Math.max(
+        0.35,
+        Math.tan(fixture.light.angle) * beamDistance * 0.92
+      );
+      this.coneDirection
+        .copy(fixture.target.position)
+        .sub(fixture.light.position)
+        .normalize();
+
+      fixture.scatteringMesh.position.copy(fixture.light.position);
+      fixture.scatteringMesh.quaternion.setFromUnitVectors(
+        this.coneForward,
+        this.coneDirection
+      );
+      fixture.scatteringMesh.scale.set(coneRadius, coneRadius, beamDistance);
+      fixture.scatteringMesh.visible = true;
+
+      const uniforms = fixture.scatteringMaterial.uniforms;
+      (uniforms.uColor.value as THREE.Color).copy(fixture.light.color);
+      const opacityCap = this.level === 'dark' ? 0.09 : this.level === 'medium' ? 0.075 : 0.045;
+      uniforms.uOpacity.value = Math.min(opacityCap, scatterOpacity);
+      uniforms.uTime.value = elapsedSeconds;
+      uniforms.uScattering.value =
+        0.35 +
+        (atmosphereScatter * 0.35 + sig * 0.5 + (cfg?.blurGlow ?? 0.5) * 0.2) *
+          blend;
+    }
   }
 
   private getBandSignal(band: AudioBandSource, frame: AudioAnalysisFrame): number {
@@ -1178,7 +1351,11 @@ export class LightingManager {
     for (let index = 0; index < AUDIO_LIGHT_IDS.length; index++) {
       const id = AUDIO_LIGHT_IDS[index];
       const channel = this.audioProfile.channels[id];
-      const targetSignal = channel.enabled ? this.getBandSignal(channel.band, frame) : 0;
+      const baseSignal = channel.enabled ? this.getBandSignal(channel.band, frame) : 0;
+      const targetSignal =
+        this.audioProfile.preset === 'cinematicContrast'
+          ? Math.sin(baseSignal * (Math.PI / 2))
+          : baseSignal;
       const current = this.audioGroupResponses[index];
       const rate = targetSignal > current ? attackRate : releaseRate;
       const next = THREE.MathUtils.damp(current, targetSignal, rate, deltaSeconds);
@@ -1186,22 +1363,24 @@ export class LightingManager {
       this.audioChannelLevels[id] = THREE.MathUtils.clamp(next, 0, 1);
     }
 
-    // Smooth phrase alternation between warm amber & cool ice-blue washes (matches SK LIVE reference)
+    // Smooth phrase alternation between warm amber & cool ice-blue washes
+    // In Mặc định (luxuryBright), keep wash locked so manual vibe is preserved.
     const targetColorPhase =
       this.audioProfile.preset === 'luxuryBright'
-        ? frame.phase === 'intro'
-          ? 0.25
-          : frame.phase === 'drop'
-            ? 0.85
-            : 0.55
+        ? 0
         : this.audioProfile.preset === 'cinematicContrast'
-          ? Math.floor(frame.beatCount / 4) % 2 === 0
-            ? 0
-            : 1
-          : Math.floor(frame.beatCount / 2) % 2 === 0
+          ? Math.floor(frame.beatCount / 6) % 2 === 0
+            ? 0.15
+            : 0.85
+          : Math.floor(frame.beatCount / 4) % 2 === 0
             ? 0
             : 1;
-    const colorLerpRate = this.audioProfile.preset === 'stageGroove' ? 4.8 : 2.1;
+    const colorLerpRate =
+      this.audioProfile.preset === 'stageGroove'
+        ? 4.6
+        : this.audioProfile.preset === 'cinematicContrast'
+          ? 1.4
+          : 3.0;
     this.audioColorPhase = THREE.MathUtils.damp(
       this.audioColorPhase,
       targetColorPhase,
@@ -1237,6 +1416,10 @@ export class LightingManager {
       const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter), blend);
       this.ambientLight.intensity *= limitedScale;
       this.hemisphereLight.intensity *= limitedScale;
+      if (this.level === 'dark') {
+        this.ambientLight.intensity = Math.min(this.ambientLight.intensity, 0.045);
+        this.hemisphereLight.intensity = Math.min(this.hemisphereLight.intensity, 0.045);
+      }
 
       if (ambientCfg.colorShift > 0.005) {
         const shiftAmount = Math.min(0.45, ambientCfg.colorShift * sig * blend);
@@ -1267,28 +1450,47 @@ export class LightingManager {
     }
 
     // 3. Global Exposure, Fog Boost & Subtle Backdrop Tone Wash
+    const exposureFactor =
+      this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.38 : 0.62;
+    const exposureCeiling =
+      this.level === 'dark' ? 0.78 : this.level === 'bright' ? 1.06 : 1.04;
     const exposureBoost =
-      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.45) * blend;
+      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.45) *
+      blend *
+      exposureFactor;
     this.renderer.toneMappingExposure = this.softLimit(
       this.renderer.toneMappingExposure + exposureBoost,
-      1.32
+      exposureCeiling
     );
     this.fog.density += (mid * 0.0024 * atmosphere.fogBoost + rms * 0.0012 * atmosphere.fogBoost) * blend;
 
+    const isDefaultMode = this.audioProfile.preset === 'luxuryBright';
     const backdropShiftCfg = this.audioProfile.channels.backdrop;
-    if (backdropShiftCfg.enabled && backdropShiftCfg.colorShift > 0.02) {
+    if (!isDefaultMode && backdropShiftCfg.enabled && backdropShiftCfg.colorShift > 0.02) {
       this.audioTempColor.copy(this.audioWarmColor).lerp(this.audioCoolColor, this.audioColorPhase);
-      const washStrength =
-        this.audioProfile.preset === 'luxuryBright'
-          ? 0.14
-          : this.audioProfile.preset === 'cinematicContrast'
-            ? 0.24
-            : 0.3;
-      const bgMix = Math.min(0.36, backdropShiftCfg.colorShift * washStrength * (0.65 + rms * 0.55) * blend);
-      if (this.scene.background instanceof THREE.Color) {
-        this.scene.background.lerp(this.audioTempColor, bgMix);
+      if (this.level === 'dark') {
+        this.audioDarkWashColor.copy(this.audioTempColor).multiplyScalar(0.14);
+        const darkMix = Math.min(0.2, backdropShiftCfg.colorShift * 0.16 * (0.6 + rms * 0.4) * blend);
+        if (this.scene.background instanceof THREE.Color) {
+          this.scene.background.lerp(this.audioDarkWashColor, darkMix);
+        }
+        this.fog.color.lerp(this.audioDarkWashColor, darkMix * 0.9);
+      } else if (this.level === 'medium') {
+        this.audioDarkWashColor.copy(this.audioTempColor).multiplyScalar(0.46);
+        const washStrength = this.audioProfile.preset === 'cinematicContrast' ? 0.14 : 0.2;
+        const medMix = Math.min(0.24, backdropShiftCfg.colorShift * washStrength * (0.6 + rms * 0.45) * blend);
+        if (this.scene.background instanceof THREE.Color) {
+          this.scene.background.lerp(this.audioDarkWashColor, medMix);
+        }
+        this.fog.color.lerp(this.audioDarkWashColor, medMix * 0.9);
+      } else {
+        const washStrength = this.audioProfile.preset === 'cinematicContrast' ? 0.14 : 0.22;
+        const bgMix = Math.min(0.26, backdropShiftCfg.colorShift * washStrength * (0.65 + rms * 0.5) * blend);
+        if (this.scene.background instanceof THREE.Color) {
+          this.scene.background.lerp(this.audioTempColor, bgMix);
+        }
+        this.fog.color.lerp(this.audioTempColor, bgMix * 0.9);
       }
-      this.fog.color.lerp(this.audioTempColor, bgMix * 0.9);
     }
 
     // 4. All SpotLight fixtures (key, corner, fill, columns, top, rim, backdrop)
@@ -1365,8 +1567,8 @@ export class LightingManager {
         }
       }
 
-      // Dynamic Color Shift (warm gold <-> cool ice-blue phrase wash)
-      if (cfg.colorShift > 0.005) {
+      // Dynamic Color Shift (disabled in Mặc định mode to keep manual vibe untouched)
+      if (!isDefaultMode && cfg.colorShift > 0.005) {
         if (fixture.group === 'rim') {
           this.audioTempColor
             .copy(this.audioAccentColor)
@@ -1389,9 +1591,16 @@ export class LightingManager {
         );
       }
 
-      // Dynamic Aim Sweep
+      // Dynamic Aim Sweep (Ease-In-Out slow glide in Êm dịu, decisive sweep in Linh hoạt)
       if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
-        const speed = frame.phase === 'drop' ? 1.65 : frame.phase === 'build' ? 1.2 : 0.72;
+        const speed =
+          this.audioProfile.preset === 'cinematicContrast'
+            ? 0.34
+            : this.audioProfile.preset === 'stageGroove'
+              ? frame.phase === 'drop'
+                ? 1.75
+                : 1.25
+              : 0.6;
         const amp = cfg.aimSweep * blend * (fixture.group === 'backdrop' ? 0.95 : 0.55);
         fixture.target.position.x += Math.sin(elapsedSeconds * speed + fixture.phase) * amp;
         fixture.target.position.y +=
@@ -1404,43 +1613,44 @@ export class LightingManager {
       }
 
       // Dynamic Volumetric Beams & Glow/Flare/Halo Spread
-      const beamScaleBoost = 1 + atmosphere.beamBoost * (0.45 + sig * 0.95 + beatPulse * 0.35) * blend;
+      const beamScaleBoost = 1 + atmosphere.beamBoost * (0.4 + sig * 0.85 + beatPulse * 0.3) * blend;
+      const beamCap = this.level === 'bright' ? 0.1 : this.level === 'medium' ? 0.22 : 0.26;
       if (fixture.beam.visible) {
         fixture.beamMaterial.color.copy(fixture.light.color);
         fixture.beamMaterial.opacity = Math.min(
-          0.42,
+          beamCap,
           fixture.beamMaterial.opacity * responseScale * beamScaleBoost
         );
         fixture.beam.scale.x *= 1 + (cfg.blurGlow - 0.5) * 0.14 * blend;
       }
 
-      const glowBoost = (0.6 + cfg.blurGlow * (0.45 + sig * 0.55 + beatPulse * 0.25));
+      const glowBoost = (0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + beatPulse * 0.22));
       if (fixture.sourceGlowMaterial && fixture.sourceGlow?.visible) {
         fixture.sourceGlowMaterial.color.copy(fixture.light.color);
         fixture.sourceGlowMaterial.opacity = Math.min(
-          0.45,
+          0.26,
           fixture.sourceGlowMaterial.opacity * responseScale * glowBoost
         );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.45 * blend;
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
         fixture.sourceGlow.scale.multiplyScalar(s);
       }
       if (fixture.rimFlareMaterial && fixture.rimFlare?.visible) {
         fixture.rimFlareMaterial.color.copy(fixture.light.color);
         fixture.rimFlareMaterial.opacity = Math.min(
-          0.5,
+          0.3,
           fixture.rimFlareMaterial.opacity * responseScale * glowBoost
         );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.55 * blend;
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend;
         fixture.rimFlare.scale.x *= s;
-        fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
+        fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend;
       }
       if (fixture.backdropHaloMaterial && fixture.backdropHalo?.visible) {
         fixture.backdropHaloMaterial.color.copy(fixture.light.color);
         fixture.backdropHaloMaterial.opacity = Math.min(
-          0.48,
+          0.28,
           fixture.backdropHaloMaterial.opacity * responseScale * glowBoost
         );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
         fixture.backdropHalo.scale.multiplyScalar(s);
       }
     }
@@ -1476,6 +1686,11 @@ export class LightingManager {
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
       this.startExposure,
       this.targetExposure,
+      progress
+    );
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(
+      this.startEnvIntensity,
+      this.targetEnvIntensity,
       progress
     );
     if (this.scene.background instanceof THREE.Color) {
@@ -1772,6 +1987,7 @@ export class LightingManager {
 
   public dispose() {
     this.scene.remove(this.lightRig);
+    this.sharedScatteringConeGeo.dispose();
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();

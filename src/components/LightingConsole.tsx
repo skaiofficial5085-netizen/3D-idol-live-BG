@@ -40,6 +40,7 @@ interface LightingConsoleProps {
   fps: number | null;
   audioAnalyzer: AudioAnalyzer | null;
   audioAnalysis: AudioAnalysisFrame | null;
+  audioPlaying: boolean;
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
   onAudioPlaybackChange: (playing: boolean) => void;
   onRequestClose: () => void;
@@ -159,11 +160,18 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   fps,
   audioAnalyzer,
   audioAnalysis,
+  audioPlaying,
   onAudioAnalysis,
   onAudioPlaybackChange,
   onRequestClose,
 }) => {
   if (!visible) return null;
+
+  const autoJumpActive =
+    state.audioSyncOn &&
+    audioPlaying &&
+    (state.audioProfile.preset === 'cinematicContrast' ||
+      state.audioProfile.preset === 'stageGroove');
 
   const toggleLight = (key: keyof LuxuryStudioState) => {
     onChange((prev) => {
@@ -261,11 +269,30 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
 
       {/* Smooth Scrollable All-Tiles Workspace */}
       <div className="studio-scroll flex-1 space-y-4 overflow-y-auto overscroll-contain p-3.5">
-        {/* 1. Atmosphere & Intensity Tiles */}
+        {/* 1. Audio Reactive Mode (Pinned First!) */}
+        {audioAnalyzer && (
+          <AudioControls
+            analyzer={audioAnalyzer}
+            state={state}
+            onChange={onChange}
+            analysis={audioAnalysis}
+            onAnalysisUpdate={onAudioAnalysis}
+            onPlaybackChange={onAudioPlaybackChange}
+          />
+        )}
+
+        {/* 2. Atmosphere & Intensity Tiles */}
         <section aria-label="Không khí và cường độ" className="space-y-2.5">
-          <h3 className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Tông Màu & Cường Độ
-          </h3>
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Tông Màu & Cường Độ
+            </h3>
+            {autoJumpActive && (
+              <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                Tự nhảy theo nhạc
+              </span>
+            )}
+          </div>
 
           <div className="rounded-2xl border border-slate-900/8 bg-white/75 p-2.5 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
             <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -640,18 +667,6 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </div>
           </div>
         </section>
-
-        {/* 5. Audio Reactive Tile */}
-        {audioAnalyzer && (
-          <AudioControls
-            analyzer={audioAnalyzer}
-            state={state}
-            onChange={onChange}
-            analysis={audioAnalysis}
-            onAnalysisUpdate={onAudioAnalysis}
-            onPlaybackChange={onAudioPlaybackChange}
-          />
-        )}
       </div>
     </div>
   );

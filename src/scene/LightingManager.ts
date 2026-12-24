@@ -93,8 +93,23 @@ const CUE_PRESETS = {
   } as CuePreset,
 };
 
+const DROP_DIM_ROTATION: readonly (readonly CueFixtureKey[])[] = [
+  ['FILL', 'TOP'],
+  ['RIM_L', 'BACKDROP'],
+  ['FILL'],
+  ['KEY', 'RIM_R'],
+  ['TOP', 'RIM_L'],
+  ['BACKDROP'],
+  ['RIM_R', 'FILL'],
+  ['TOP'],
+];
+
 function cubicEaseInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+}
+
+function cubicEaseOut(t: number): number {
+  return 1 - (1 - t) ** 3;
 }
 
 function createInitialCueState(): CueFixtureState {
@@ -422,6 +437,16 @@ export class LightingManager {
   private activeCuePresetName = 'default-base';
   private lastCuePresetId = 'luxuryBright';
   private lastDynamicTier: 'low' | 'chase' | 'drop' = 'low';
+  private lastDropDimSwitchMs = 0;
+  private lastDropDimBeatCount = -1;
+  private dropDimRotationIndex = 0;
+  private peakDropActive = false;
+  private peakDropStartTime = 0;
+  private readonly peakDropDurationMs = 2000;
+  private lastObservedLevel: LightLevel = 'bright';
+  private lastPeakDropTriggerId = 0;
+  private latestStateSnapshot: LuxuryStudioState | null = null;
+  private onPeakDropComplete: (() => void) | null = null;
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private dustPositions: Float32Array | null = null;
   private dustMaterial: THREE.PointsMaterial | null = null;
@@ -913,28 +938,32 @@ export class LightingManager {
     model.glowMaterial.opacity = activeGlow ? 0.08 + powerRatio * 0.2 : 0;
   }
 
-  public applyState(state: LuxuryStudioState) {
-    this.captureTransitionStart();
-    this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
-    this.ambientEnabled = state.ambientLightOn;
-    this.leftCornerEnabled = state.leftCornerLightOn;
+  public setOnPeakDropComplete(cb: (() => void) | null) {
+    this.onPeakDropComplete = cb;
+  }
 
-    const [ambient, hemisphere] = LEVEL_AMBIENT[state.level];
+  public setPeakDropTriggerId(triggerId: number) {
+    if (triggerId <= this.lastPeakDropTriggerId) return;
+    this.lastPeakDropTriggerId = triggerId;
+    if (this.hasInitialized && this.latestStateSnapshot) {
+      this.beginPeakDropDown(this.latestStateSnapshot);
+    }
+  }
+
+  private applyLevelTargets(state: LuxuryStudioState, level: LightLevel) {
+    const [ambient, hemisphere] = LEVEL_AMBIENT[level];
     this.targetAmbient = state.ambientLightOn ? ambient : 0;
     this.targetHemisphere = state.ambientLightOn ? hemisphere : 0;
-    this.targetExposure = LEVEL_EXPOSURE[state.level];
+    this.targetExposure = LEVEL_EXPOSURE[level];
     this.targetEnvIntensity =
-      !state.ambientLightOn || state.level === 'dark'
+      !state.ambientLightOn || level === 'dark'
         ? 0.02
-        : state.level === 'medium'
+        : level === 'medium'
           ? 0.14
           : 0.3;
     this.targetLantern = state.lanternLightOn
-      ? state.level === 'dark' ? 0.45 : state.level === 'medium' ? 0.62 : 0.72
+      ? level === 'dark' ? 0.45 : level === 'medium' ? 0.62 : 0.72
       : 0;
-    this.autoCycleOn = state.autoCycleOn;
-    this.showBeams = state.lightBeamsOn;
-    this.level = state.level;
     this.targetBackdropPower = state.backdropLightOn
       ? Math.max(0, state.backdropPowerLumens)
       : 0;
@@ -948,32 +977,26 @@ export class LightingManager {
       BACKDROP_WALL_Z + THREE.MathUtils.clamp(state.backdropDistance, 1.5, 6);
 
     const topLightIntensity = state.topLightOn
-      ? FIXTURE_SPECS.find((spec) => spec.group === 'top')?.intensities[state.level] ?? 0
+      ? FIXTURE_SPECS.find((spec) => spec.group === 'top')?.intensities[level] ?? 0
       : 0;
-    const fillLightIntensity = state.fillLightOn && state.level !== 'dark'
-      ? FIXTURE_SPECS.find((spec) => spec.group === 'fill')?.intensities[state.level] ?? 0
+    const fillLightIntensity = state.fillLightOn && level !== 'dark'
+      ? FIXTURE_SPECS.find((spec) => spec.group === 'fill')?.intensities[level] ?? 0
       : 0;
-    const mediumHazeBonus = state.level === 'medium' && state.lightBeamsOn ? 0.0009 : 0;
+    const mediumHazeBonus = level === 'medium' && state.lightBeamsOn ? 0.0009 : 0;
     this.targetFogDensity =
       0.008 + mediumHazeBonus + (topLightIntensity / 42) * 0.0005 + (fillLightIntensity / 60) * 0.0002;
 
-    const background = LEVEL_BACKGROUND[state.vibe][state.level];
+    const background = LEVEL_BACKGROUND[state.vibe][level];
     this.backgroundColorTarget.setHex(background);
     this.targetFogColor.setHex(background);
-
-    if (state.shadowsEnabled !== this.shadowsEnabled) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    this.shadowsEnabled = state.shadowsEnabled;
-    this.renderer.shadowMap.enabled = state.shadowsEnabled;
 
     for (const fixture of this.fixtures) {
       const specification = fixture.specification;
       const isEnabled = Boolean(state[GROUP_ON[fixture.group]]);
-      const fixtureCanRunAtLevel = fixture.group !== 'fill' || state.level !== 'dark';
+      const fixtureCanRunAtLevel = fixture.group !== 'fill' || level !== 'dark';
       fixture.targetIntensity = fixture.group === 'backdrop'
         ? 0
-        : isEnabled && fixtureCanRunAtLevel ? specification.intensities[state.level] : 0;
+        : isEnabled && fixtureCanRunAtLevel ? specification.intensities[level] : 0;
       fixture.targetTarget.copy(fixture.baseTarget);
       if (
         fixture.group === 'corner' &&
@@ -997,7 +1020,7 @@ export class LightingManager {
       const targetOutput = fixture.group === 'backdrop'
         ? fixture.targetPowerLumens
         : fixture.targetIntensity;
-      const beamOpacity = state.level === 'dark' ? 0.18 : state.level === 'medium' ? 0.135 : 0.045;
+      const beamOpacity = level === 'dark' ? 0.18 : level === 'medium' ? 0.135 : 0.045;
       fixture.targetBeamOpacity =
         this.showBeams && targetOutput > 0.002
           ? fixture.group === 'backdrop' ? 0.04 : beamOpacity
@@ -1015,11 +1038,94 @@ export class LightingManager {
     const keyFixture = this.fixtures.find((fixture) => fixture.group === 'key');
     this.targetDustOpacity =
       this.showBeams && (keyFixture?.targetIntensity ?? 0) > 0.002 ? 0.22 : 0;
+  }
+
+  private beginPeakDropDown(state: LuxuryStudioState) {
+    // 1. Snapshot crisp 'bright' peak values as the starting state of the 2000ms Cubic Ease-Out glide
+    this.applyLevelTargets(state, 'bright');
+    this.startAmbient = this.targetAmbient;
+    this.startHemisphere = this.targetHemisphere;
+    this.startLantern = this.targetLantern;
+    this.startExposure = this.targetExposure;
+    this.startEnvIntensity = this.targetEnvIntensity;
+    this.startBackgroundColor.copy(this.backgroundColorTarget);
+    this.startFogColor.copy(this.targetFogColor);
+    this.startFogDensity = this.targetFogDensity;
+    this.startDustOpacity = this.targetDustOpacity;
+
+    for (const fixture of this.fixtures) {
+      fixture.startIntensity = fixture.targetIntensity;
+      fixture.startPowerLumens = fixture.targetPowerLumens;
+      fixture.startColor.copy(fixture.targetColor);
+      fixture.startAngle = fixture.light.angle;
+      fixture.startPenumbra = fixture.light.penumbra;
+      fixture.startPosition.copy(fixture.light.position);
+      fixture.startTarget.copy(fixture.target.position);
+      fixture.startBeamOpacity = fixture.targetBeamOpacity;
+      fixture.startSourceGlowOpacity = fixture.targetSourceGlowOpacity;
+      fixture.startRimFlareOpacity = fixture.targetRimFlareOpacity;
+      fixture.startBackdropHaloOpacity = fixture.targetBackdropHaloOpacity;
+      if (fixture.group === 'backdrop') {
+        this.startBackdropZ = fixture.light.position.z;
+      }
+    }
+
+    // 2. Immediately target 'dark' over a fixed 2000ms Cubic Ease-Out curve
+    this.applyLevelTargets(state, 'dark');
+    this.peakDropActive = true;
+    this.peakDropStartTime = performance.now();
+    this.transitionStartTime = this.peakDropStartTime;
+    this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    this.transitionActive = true;
+    // Keep level = 'bright' internally while dropping so Fill & beam caps blend smoothly down
+    this.level = 'bright';
+    this.lastObservedLevel = 'bright';
+  }
+
+  public applyState(state: LuxuryStudioState) {
+    this.latestStateSnapshot = state;
+    this.ambientEnabled = state.ambientLightOn;
+    this.leftCornerEnabled = state.leftCornerLightOn;
+    this.autoCycleOn = state.autoCycleOn;
+    this.showBeams = state.lightBeamsOn;
+
+    if (state.shadowsEnabled !== this.shadowsEnabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.shadowsEnabled = state.shadowsEnabled;
+    this.renderer.shadowMap.enabled = state.shadowsEnabled;
 
     const wasInitialized = this.hasInitialized;
+    const enteringBrightPeak =
+      wasInitialized && state.level === 'bright' && this.lastObservedLevel !== 'bright';
+
+    // Keep the continuous 2000ms peak drop-down uninterrupted if only vibe/audio toggles changed while dropping
+    if (this.peakDropActive && state.level === 'bright') {
+      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+      this.applyLevelTargets(state, 'dark');
+      this.lastObservedLevel = 'bright';
+      return;
+    }
+
+    // User switched to medium/dark explicitly: cancel active peak drop-down smoothly
+    if (this.peakDropActive && state.level !== 'bright') {
+      this.peakDropActive = false;
+    }
+
+    if (enteringBrightPeak) {
+      this.beginPeakDropDown(state);
+      return;
+    }
+
+    this.captureTransitionStart();
+    this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    this.level = state.level;
+    this.applyLevelTargets(state, state.level);
+
     this.transitionStartTime = performance.now();
     this.transitionActive = wasInitialized && this.hasTargetChanges();
     this.hasInitialized = true;
+    this.lastObservedLevel = state.level;
   }
 
   private captureTransitionStart() {
@@ -1257,14 +1363,22 @@ export class LightingManager {
       this.audioBeatPulse = 0;
     }
 
-    const rawProgress = this.transitionActive
+    const rawProgress = this.peakDropActive
       ? THREE.MathUtils.clamp(
-          (performance.now() - this.transitionStartTime) / this.transitionDurationMs,
+          (nowMs - this.peakDropStartTime) / this.peakDropDurationMs,
           0,
           1
         )
-      : 1;
-    const easedProgress = rawProgress * rawProgress * (3 - 2 * rawProgress);
+      : this.transitionActive
+        ? THREE.MathUtils.clamp(
+            (nowMs - this.transitionStartTime) / this.transitionDurationMs,
+            0,
+            1
+          )
+        : 1;
+    const easedProgress = this.peakDropActive
+      ? cubicEaseOut(rawProgress)
+      : rawProgress * rawProgress * (3 - 2 * rawProgress);
 
     this.audioLastElapsed = elapsedSeconds;
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
@@ -1284,7 +1398,13 @@ export class LightingManager {
         st.fadeDurationMs = 0;
       }
     }
-    if (rawProgress >= 1) {
+    if (this.peakDropActive && rawProgress >= 1) {
+      this.peakDropActive = false;
+      this.transitionActive = false;
+      this.level = 'dark';
+      this.lastObservedLevel = 'dark';
+      this.onPeakDropComplete?.();
+    } else if (rawProgress >= 1) {
       this.transitionActive = false;
     }
 
@@ -1292,6 +1412,7 @@ export class LightingManager {
     const animateDust =
       this.currentDustOpacity > 0.002 && (keyFixture?.light.intensity ?? 0) > 0.002;
     return (
+      this.peakDropActive ||
       this.transitionActive ||
       this.autoCycleOn ||
       animateDust ||
@@ -1358,13 +1479,18 @@ export class LightingManager {
         (fixture.group === 'key' ||
           fixture.group === 'corner' ||
           fixture.group === 'rim' ||
-          fixture.group === 'columns')
+          fixture.group === 'columns' ||
+          fixture.group === 'fill' ||
+          fixture.group === 'top')
       ) {
         const audioLevelScale = this.level === 'medium' ? 0.34 : levelWeight;
-        const cornerPulse = fixture.group === 'corner' ? this.audioBeatPulse * 0.015 : 0;
+        const cornerPulse = fixture.group === 'corner' ? this.audioBeatPulse * 0.016 : 0;
+        const secondaryWeight =
+          fixture.group === 'fill' || fixture.group === 'top' ? 0.48 : 1;
         scatterOpacity =
           (0.014 + sig * 0.032 + cornerPulse) *
           audioLevelScale *
+          secondaryWeight *
           cueGate *
           blend;
       }
@@ -1643,11 +1769,50 @@ export class LightingManager {
       const elapsed = nowMs - this.lastCueSwitchMs;
 
       if (tier === 'drop') {
-        if (firstInit || tierChanged || (this.activeCuePresetName !== CUE_PRESETS.fullStage.name && elapsed >= 360)) {
-          const dropFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.32, 100, 2800);
-          this.applyCuePreset(CUE_PRESETS.fullStage, nowMs, dropFadeMs);
+        // Rule 2: Even during continuous Drop/Full Stage, continuously dim 1-2 fixtures to 15%-35%
+        // rotating every ~4 beats (1500ms - 2500ms) for rich breathing depth
+        const dropCooldownMs =
+          frame.bpm !== null && frame.bpm > 0
+            ? THREE.MathUtils.clamp((60000 / frame.bpm) * 4, 1500, 2500)
+            : 2000;
+        const beatTurn =
+          frame.beatCount > 0 &&
+          frame.beatCount !== this.lastDropDimBeatCount &&
+          frame.beatCount % 4 === 0;
+        const timeTurn = nowMs - this.lastDropDimSwitchMs >= dropCooldownMs;
+
+        if (firstInit || tierChanged || (timeTurn && (beatTurn || frame.beatCount === this.lastDropDimBeatCount))) {
+          const dimmedPair = DROP_DIM_ROTATION[this.dropDimRotationIndex % DROP_DIM_ROTATION.length];
+          const rotIdx = this.dropDimRotationIndex;
+          this.dropDimRotationIndex = (this.dropDimRotationIndex + 1) % DROP_DIM_ROTATION.length;
+          const dropFadeMs = Math.max(
+            650,
+            THREE.MathUtils.clamp(dropCooldownMs * 0.58, 750, 1450)
+          );
+          this.activeCuePresetName = CUE_PRESETS.fullStage.name;
+          this.lastCueSwitchMs = nowMs;
+          this.lastDropDimSwitchMs = nowMs;
+          this.lastDropDimBeatCount = frame.beatCount;
           this.lastDynamicTier = 'drop';
           this.lastCueBeatCount = frame.beatCount;
+
+          for (let i = 0; i < CUE_FIXTURE_KEYS.length; i++) {
+            const key = CUE_FIXTURE_KEYS[i];
+            const state = this.cueStates[key];
+            const isDimmed = dimmedPair.includes(key);
+            const dimLevel = isDimmed
+              ? 0.15 + ((rotIdx + i) % 5) * 0.05 // strictly 0.15 - 0.35
+              : 1;
+            if (Math.abs(state.targetInt - dimLevel) > 0.005 || state.isActive !== !isDimmed) {
+              state.fadeFrom = state.currentInt;
+              state.targetInt = dimLevel;
+              state.isActive = !isDimmed;
+              state.fadeStartTime = nowMs;
+              state.fadeDurationMs = tierChanged && !isDimmed
+                ? THREE.MathUtils.clamp(userFadeMs * 0.32, 100, 2800)
+                : dropFadeMs;
+            }
+          }
         }
       } else if (tier === 'chase') {
         if (firstInit || tierChanged || (newBeat && elapsed >= 360)) {
@@ -1984,22 +2149,52 @@ export class LightingManager {
         );
       }
 
-      // Gentle Slow Drift (inactive cue fixtures smoothly return toward resting angle via cueGate)
-      if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
-        const speed =
-          this.audioProfile.preset === 'cinematicContrast'
-            ? 0.09
-            : this.audioProfile.preset === 'stageGroove'
-              ? frame.phase === 'drop'
-                ? 0.22
-                : 0.16
-              : 0.08;
-        const swayScale =
-          this.audioProfile.preset === 'cinematicContrast'
-            ? 0.18
-            : this.audioProfile.preset === 'stageGroove'
-              ? 0.22
-              : 0.12;
+      // Gentle off-phase angle variation + soft light-trail blur on secondary lights
+      const isSecondaryLight = fixture.group !== 'key';
+      let trailBlur = 0;
+      if (
+        this.audioProfile.preset === 'stageGroove' &&
+        isSecondaryLight
+      ) {
+        const secSpeed =
+          fixture.group === 'corner'
+            ? 0.24
+            : fixture.group === 'backdrop'
+              ? 0.18
+              : fixture.group === 'columns'
+                ? 0.16
+                : fixture.group === 'top'
+                  ? 0.14
+                  : 0.2;
+        const driftX = Math.sin(elapsedSeconds * secSpeed + fixture.phase);
+        const driftY = Math.cos(elapsedSeconds * secSpeed * 0.72 + fixture.phase);
+        const driftAmp =
+          fixture.group === 'backdrop'
+            ? 0.42
+            : fixture.group === 'corner'
+              ? 0.34
+              : fixture.group === 'rim'
+                ? 0.28
+                : fixture.group === 'fill'
+                  ? 0.26
+                  : fixture.group === 'columns'
+                    ? 0.22
+                    : 0.14;
+        const appliedAmp = driftAmp * blend * cueGate;
+        fixture.target.position.x += driftX * appliedAmp;
+        fixture.target.position.y += driftY * appliedAmp * 0.32;
+        // Soft light-trail blur peaks smoothly while the fixture is gliding through center
+        trailBlur = Math.abs(Math.cos(elapsedSeconds * secSpeed + fixture.phase)) * blend * cueGate;
+        if (isLit) {
+          fixture.light.penumbra = THREE.MathUtils.clamp(
+            fixture.light.penumbra + trailBlur * 0.12,
+            0.08,
+            1
+          );
+        }
+      } else if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
+        const speed = this.audioProfile.preset === 'cinematicContrast' ? 0.09 : 0.08;
+        const swayScale = this.audioProfile.preset === 'cinematicContrast' ? 0.18 : 0.12;
         const amp =
           cfg.aimSweep *
           blend *
@@ -2016,7 +2211,8 @@ export class LightingManager {
         this.updateBackdropFixtureModel(fixture, this.backdropModel, isLit);
       }
 
-      // Strict VFX Coupling: beam, glow, rim flare & halo ALL scale proportionally to currentInt (cueGate) & fixtureBeatPulse
+      // Strict VFX Coupling: beam, glow, rim flare & halo ALL scale proportionally to currentInt (cueGate),
+      // fixtureBeatPulse & soft light-trail blur
       const beamScaleBoost =
         1 +
         atmosphere.beamBoost *
@@ -2031,15 +2227,16 @@ export class LightingManager {
           fixture.beamMaterial.color.copy(fixture.light.color);
           fixture.beamMaterial.opacity = Math.min(
             beamCap,
-            fixture.beamMaterial.opacity * finalScale * beamScaleBoost
+            fixture.beamMaterial.opacity * finalScale * beamScaleBoost * (1 - trailBlur * 0.12)
           );
           fixture.beam.visible = fixture.beamMaterial.opacity > 0.002;
-          fixture.beam.scale.x *= 1 + (cfg.blurGlow - 0.5) * 0.14 * blend;
+          fixture.beam.scale.x *=
+            1 + (cfg.blurGlow - 0.5) * 0.14 * blend + trailBlur * 0.26;
         }
       }
 
       const glowBoost =
-        0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45);
+        0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45 + trailBlur * 0.18);
       if (fixture.sourceGlowMaterial && fixture.sourceGlow) {
         if (!isLit) {
           fixture.sourceGlowMaterial.opacity = 0;
@@ -2051,7 +2248,7 @@ export class LightingManager {
             fixture.sourceGlowMaterial.opacity * finalScale * glowBoost
           );
           fixture.sourceGlow.visible = fixture.sourceGlowMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend + trailBlur * 0.22;
           fixture.sourceGlow.scale.multiplyScalar(s);
         }
       }
@@ -2066,9 +2263,9 @@ export class LightingManager {
             fixture.rimFlareMaterial.opacity * finalScale * glowBoost
           );
           fixture.rimFlare.visible = fixture.rimFlareMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend + trailBlur * 0.24;
           fixture.rimFlare.scale.x *= s;
-          fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend;
+          fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend + trailBlur * 0.18;
         }
       }
       if (fixture.backdropHaloMaterial && fixture.backdropHalo) {
@@ -2082,7 +2279,7 @@ export class LightingManager {
             fixture.backdropHaloMaterial.opacity * finalScale * glowBoost
           );
           fixture.backdropHalo.visible = fixture.backdropHaloMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend + trailBlur * 0.2;
           fixture.backdropHalo.scale.multiplyScalar(s);
         }
       }

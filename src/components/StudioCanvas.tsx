@@ -16,6 +16,8 @@ interface StudioCanvasProps {
   audioAnalyzer: AudioAnalyzer | null;
   audioPlaying: boolean;
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
+  peakDropTriggerId?: number;
+  onPeakDropComplete?: () => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -39,6 +41,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   audioAnalyzer,
   audioPlaying,
   onAudioAnalysis,
+  peakDropTriggerId = 0,
+  onPeakDropComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -50,6 +54,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   audioPlayingRef.current = audioPlaying;
   const onAudioAnalysisRef = useRef(onAudioAnalysis);
   onAudioAnalysisRef.current = onAudioAnalysis;
+  const onPeakDropCompleteRef = useRef(onPeakDropComplete);
+  onPeakDropCompleteRef.current = onPeakDropComplete;
 
   const scheduleRenderRef = useRef<(() => void) | null>(null);
   const lightingManagerRef = useRef<LightingManager | null>(null);
@@ -61,6 +67,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     cameraZoomRef.current?.(studioState.cameraZoomPercent);
     scheduleRenderRef.current?.();
   }, [studioState]);
+
+  useEffect(() => {
+    if (peakDropTriggerId > 0) {
+      lightingManagerRef.current?.setPeakDropTriggerId(peakDropTriggerId);
+      scheduleRenderRef.current?.();
+    }
+  }, [peakDropTriggerId]);
 
   useEffect(() => {
     if (audioPlaying) scheduleRenderRef.current?.();
@@ -122,6 +135,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       sceneComponents.lanternPointLight
     );
     lightingManagerRef.current = lightingManager;
+    lightingManager.setOnPeakDropComplete(() => onPeakDropCompleteRef.current?.());
     lightingManager.applyState(stateRef.current);
 
     let composer: EffectComposer | null = null;

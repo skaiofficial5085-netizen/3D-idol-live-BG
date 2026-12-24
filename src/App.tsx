@@ -263,6 +263,15 @@ export default function App() {
   const [audioAnalyzer, setAudioAnalyzer] = useState<AudioAnalyzer | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
+  const [peakDropTriggerId, setPeakDropTriggerId] = useState(0);
+
+  const handleTriggerBrightPeak = useCallback(() => {
+    setPeakDropTriggerId((id) => id + 1);
+  }, []);
+
+  const handlePeakDropComplete = useCallback(() => {
+    setStudioState((prev) => (prev.level === 'bright' ? { ...prev, level: 'dark' } : prev));
+  }, []);
 
   const manualSnapshotRef = useRef<{
     vibe: LightingVibe;
@@ -393,9 +402,8 @@ export default function App() {
         }
         dropLevelActiveRef.current = true;
         lastLevelJumpRef.current = now;
-        if (current.level !== 'bright') {
-          nextLevel = 'bright';
-        }
+        nextLevel = 'bright';
+        setPeakDropTriggerId((id) => id + 1);
       } else if (
         isCalmAgain &&
         dropLevelActiveRef.current &&
@@ -403,10 +411,6 @@ export default function App() {
       ) {
         dropLevelActiveRef.current = false;
         lastLevelJumpRef.current = now;
-        const savedLevel = manualSnapshotRef.current?.level;
-        if (savedLevel && savedLevel !== current.level) {
-          nextLevel = savedLevel;
-        }
       }
     }
 
@@ -564,6 +568,7 @@ export default function App() {
             onAudioAnalysis={handleAudioAnalysis}
             onAudioPlaybackChange={handleAudioPlaybackChange}
             onRequestClose={() => setControlsVisible(false)}
+            onTriggerBrightPeak={handleTriggerBrightPeak}
           />
         </aside>
       )}
@@ -581,6 +586,8 @@ export default function App() {
             audioAnalyzer={audioAnalyzer}
             audioPlaying={audioPlaying}
             onAudioAnalysis={handleAudioAnalysis}
+            peakDropTriggerId={peakDropTriggerId}
+            onPeakDropComplete={handlePeakDropComplete}
           />
         </div>
 

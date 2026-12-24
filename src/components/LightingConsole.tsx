@@ -46,6 +46,7 @@ interface LightingConsoleProps {
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
   onAudioPlaybackChange: (playing: boolean) => void;
   onRequestClose: () => void;
+  onTriggerBrightPeak?: () => void;
 }
 
 interface SliderControlProps {
@@ -168,6 +169,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   onAudioAnalysis,
   onAudioPlaybackChange,
   onRequestClose,
+  onTriggerBrightPeak,
 }) => {
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [pinValue, setPinValue] = useState('');
@@ -264,6 +266,9 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
 
   const setLevel = (level: LightLevel) => {
     onChange((prev) => ({ ...prev, level, autoCycleOn: false }));
+    if (level === 'bright') {
+      onTriggerBrightPeak?.();
+    }
   };
 
   const updateBackdrop = (

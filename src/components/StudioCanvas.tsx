@@ -1,22 +1,35 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { LuxuryStudioState } from '../types';
+import { AudioAnalysisFrame, LuxuryStudioState } from '../types';
+import { AudioAnalyzer } from '../audio/AudioAnalyzer';
 import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
 import { LightingManager } from '../scene/LightingManager';
 
 interface StudioCanvasProps {
   studioState: LuxuryStudioState;
   onFpsUpdate?: (fps: number | null) => void;
+  audioAnalyzer: AudioAnalyzer | null;
+  audioPlaying: boolean;
+  onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
 }
 
 export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   studioState,
   onFpsUpdate,
+  audioAnalyzer,
+  audioPlaying,
+  onAudioAnalysis,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
 
   const stateRef = useRef(studioState);
   stateRef.current = studioState;
+  const audioAnalyzerRef = useRef(audioAnalyzer);
+  audioAnalyzerRef.current = audioAnalyzer;
+  const audioPlayingRef = useRef(audioPlaying);
+  audioPlayingRef.current = audioPlaying;
+  const onAudioAnalysisRef = useRef(onAudioAnalysis);
+  onAudioAnalysisRef.current = onAudioAnalysis;
 
   const scheduleRenderRef = useRef<(() => void) | null>(null);
   const lightingManagerRef = useRef<LightingManager | null>(null);
@@ -28,6 +41,10 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     cameraZoomRef.current?.(studioState.cameraZoomPercent);
     scheduleRenderRef.current?.();
   }, [studioState]);
+
+  useEffect(() => {
+    if (audioPlaying) scheduleRenderRef.current?.();
+  }, [audioPlaying]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -61,6 +78,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     let frameCount = 0;
     let lastFpsTime = performance.now();
     let lastFrameTime = lastFpsTime;
+    let lastAudioUiUpdate = 0;
     const animationStartTime = lastFrameTime;
     const scheduleRender = () => {
       if (!frameId) {
@@ -126,6 +144,22 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       }
 
       let keepAnimating = false;
+      const currentState = stateRef.current;
+      const isAudioPlaying = audioPlayingRef.current;
+      const audioFrame = audioAnalyzerRef.current?.sample(nowFrame) ?? null;
+      lightingManager.setAudioAnalysis(
+        audioFrame,
+        Boolean(currentState.audioSyncOn && isAudioPlaying),
+        currentState.audioSensitivity,
+        currentState.audioSmoothing,
+        currentState.fadeDurationMs,
+        nowFrame
+      );
+      if (audioFrame && nowFrame - lastAudioUiUpdate >= 100) {
+        onAudioAnalysisRef.current({ ...audioFrame });
+        lastAudioUiUpdate = nowFrame;
+      }
+
       if (cameraZoomAnimating) {
         const progress = THREE.MathUtils.clamp(
           (nowFrame - cameraZoomStartTime) / 400,
@@ -145,7 +179,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       keepAnimating = lightingManager.update(
         delta,
         (nowFrame - animationStartTime) / 1000
-      ) || cameraZoomAnimating;
+      ) || cameraZoomAnimating || isAudioPlaying;
 
       renderer.render(scene, camera);
       if (keepAnimating && !isHidden) {
@@ -180,10 +214,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     window.addEventListener('resize', handleResize);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
     scheduleRender();
 
     return () => {
       if (frameId) cancelAnimationFrame(frameId);
+      resizeObserver.disconnect();
       scheduleRenderRef.current = null;
       lightingManagerRef.current = null;
       cameraZoomRef.current = null;

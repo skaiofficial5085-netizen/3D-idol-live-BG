@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { LuxuryStudioState, LightingVibe, LightLevel } from '../types';
+import {
+  AudioAnalysisFrame,
+  LuxuryStudioState,
+  LightingVibe,
+  LightLevel,
+} from '../types';
 import {
   createAnamorphicFlareTexture,
   createDiffusedPanelTexture,
@@ -232,7 +237,11 @@ export class LightingManager {
   private readonly startFogColor = new THREE.Color();
   private readonly backdropForward = new THREE.Vector3(0, 0, 1);
   private readonly backdropDirection = new THREE.Vector3();
+  private readonly audioAimStart = new THREE.Vector3();
+  private readonly audioAimTarget = new THREE.Vector3();
   private readonly dustPhases = new Float32Array(28);
+  private readonly audioGroupTargets = new Float32Array(7);
+  private readonly audioGroupResponses = new Float32Array(7).fill(1);
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private dustPositions: Float32Array | null = null;
   private dustMaterial: THREE.PointsMaterial | null = null;
@@ -255,6 +264,36 @@ export class LightingManager {
   private startDustOpacity = 0;
   private targetDustOpacity = 0;
   private currentDustOpacity = 0;
+  private audioFrame: AudioAnalysisFrame | null = null;
+  private readonly audioFrameSnapshot: AudioAnalysisFrame = {
+    rms: 0,
+    bass: 0,
+    mid: 0,
+    treble: 0,
+    beat: false,
+    beatStrength: 0,
+    beatCount: 0,
+    bpm: null,
+  };
+  private audioSensitivity = 1;
+  private audioSmoothing = 58;
+  private audioActive = false;
+  private audioBlend = 0;
+  private audioBlendStart = 0;
+  private audioBlendTarget = 0;
+  private audioBlendStartTime = 0;
+  private audioBlendDurationMs = 1500;
+  private audioBeatPulse = 0;
+  private audioBeatPeak = 0;
+  private audioBeatStartTime = 0;
+  private audioBeatDurationMs = 500;
+  private audioAimStartTime = 0;
+  private audioAimDurationMs = 600;
+  private audioAimHasTarget = false;
+  private audioAimReturning = false;
+  private lastAudioBeatCount = 0;
+  private leftCornerEnabled = true;
+  private ambientEnabled = true;
   private transitionStartTime = 0;
   private transitionDurationMs = 1500;
   private transitionActive = false;
@@ -665,6 +704,8 @@ export class LightingManager {
   public applyState(state: LuxuryStudioState) {
     this.captureTransitionStart();
     this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    this.ambientEnabled = state.ambientLightOn;
+    this.leftCornerEnabled = state.leftCornerLightOn;
 
     const [ambient, hemisphere] = LEVEL_AMBIENT[state.level];
     this.targetAmbient = state.ambientLightOn ? ambient : 0;
@@ -721,6 +762,8 @@ export class LightingManager {
         fixture.specification.parkTarget
       ) {
         fixture.targetTarget.set(...fixture.specification.parkTarget);
+        this.audioAimHasTarget = false;
+        this.audioAimReturning = false;
       }
       fixture.targetPowerLumens =
         fixture.group === 'backdrop' ? this.targetBackdropPower : 0;
@@ -847,7 +890,138 @@ export class LightingManager {
     return baseColor;
   }
 
-  public update(_deltaSeconds: number, elapsedSeconds: number): boolean {
+  public setAudioAnalysis(
+    frame: AudioAnalysisFrame | null,
+    enabled: boolean,
+    sensitivity: number,
+    smoothing: number,
+    fadeDurationMs: number,
+    nowMs: number
+  ) {
+    const shouldBeActive = enabled && frame !== null;
+    if (shouldBeActive !== this.audioActive) {
+      this.advanceAudioBlend(nowMs);
+      this.audioBlendStart = this.audioBlend;
+      this.audioBlendTarget = shouldBeActive ? 1 : 0;
+      this.audioBlendStartTime = nowMs;
+      this.audioBlendDurationMs = THREE.MathUtils.clamp(fadeDurationMs, 100, 5000);
+      if (shouldBeActive) {
+        this.audioAimHasTarget = false;
+        this.audioAimReturning = false;
+        this.lastAudioBeatCount = frame?.beatCount ?? 0;
+      } else {
+        this.beginAudioAimReturn(nowMs, this.audioBlendDurationMs);
+      }
+    }
+
+    this.audioActive = shouldBeActive;
+    if (shouldBeActive && frame) {
+      this.audioFrameSnapshot.rms = frame.rms;
+      this.audioFrameSnapshot.bass = frame.bass;
+      this.audioFrameSnapshot.mid = frame.mid;
+      this.audioFrameSnapshot.treble = frame.treble;
+      this.audioFrameSnapshot.beat = frame.beat;
+      this.audioFrameSnapshot.beatStrength = frame.beatStrength;
+      this.audioFrameSnapshot.beatCount = frame.beatCount;
+      this.audioFrameSnapshot.bpm = frame.bpm;
+      this.audioFrame = this.audioFrameSnapshot;
+    }
+    this.audioSensitivity = THREE.MathUtils.clamp(sensitivity, 0.5, 2.5);
+    this.audioSmoothing = THREE.MathUtils.clamp(smoothing, 0, 100);
+
+    if (
+      shouldBeActive &&
+      frame?.beat &&
+      frame.beatCount !== this.lastAudioBeatCount
+    ) {
+      this.lastAudioBeatCount = frame.beatCount;
+      this.audioBeatPeak = 0.55 + frame.beatStrength * 0.45;
+      this.audioBeatStartTime = nowMs;
+      this.audioBeatDurationMs = this.getAudioFadeDuration(frame.bpm, fadeDurationMs);
+      this.beginAudioBeatAim(frame.beatCount, frame.bpm, nowMs);
+    }
+  }
+
+  private advanceAudioBlend(nowMs: number) {
+    const rawProgress = THREE.MathUtils.clamp(
+      (nowMs - this.audioBlendStartTime) / this.audioBlendDurationMs,
+      0,
+      1
+    );
+    const easedProgress = rawProgress * rawProgress * (3 - 2 * rawProgress);
+    this.audioBlend = THREE.MathUtils.lerp(
+      this.audioBlendStart,
+      this.audioBlendTarget,
+      easedProgress
+    );
+  }
+
+  private getAudioFadeDuration(bpm: number | null, fallback: number) {
+    if (bpm === null || !Number.isFinite(bpm)) {
+      return THREE.MathUtils.clamp(fallback, 180, 2200);
+    }
+    if (bpm < 90) {
+      return THREE.MathUtils.mapLinear(THREE.MathUtils.clamp(bpm, 40, 90), 40, 90, 2200, 1200);
+    }
+    if (bpm < 115) {
+      return THREE.MathUtils.mapLinear(bpm, 90, 115, 1200, 500);
+    }
+    return THREE.MathUtils.mapLinear(THREE.MathUtils.clamp(bpm, 115, 200), 115, 200, 500, 180);
+  }
+
+  private beginAudioAimReturn(nowMs: number, durationMs: number) {
+    const cornerFixture = this.fixtures.find((fixture) => fixture.group === 'corner');
+    if (!cornerFixture || !this.audioAimHasTarget) {
+      this.audioAimReturning = false;
+      return;
+    }
+    this.audioAimStart.copy(cornerFixture.target.position);
+    this.audioAimTarget.copy(cornerFixture.targetTarget);
+    this.audioAimStartTime = nowMs;
+    this.audioAimDurationMs = durationMs;
+    this.audioAimReturning = true;
+    this.audioAimHasTarget = false;
+  }
+
+  private beginAudioBeatAim(beatCount: number, bpm: number | null, nowMs: number) {
+    const cornerFixture = this.fixtures.find((fixture) => fixture.group === 'corner');
+    if (!cornerFixture || !this.leftCornerEnabled) return;
+
+    const beatPhase = beatCount % 4;
+    const offsetX = beatPhase === 1 ? 0.34 : beatPhase === 3 ? -0.34 : 0;
+    const offsetY = beatPhase === 0 ? 0.12 : beatPhase === 2 ? -0.1 : 0;
+    const offsetZ = beatPhase === 1 ? -0.12 : beatPhase === 3 ? 0.12 : 0;
+    this.audioAimStart.copy(cornerFixture.target.position);
+    this.audioAimTarget.set(
+      cornerFixture.baseTarget.x + offsetX,
+      cornerFixture.baseTarget.y + offsetY,
+      cornerFixture.baseTarget.z + offsetZ
+    );
+    this.audioAimStartTime = nowMs;
+    this.audioAimDurationMs =
+      bpm !== null && bpm > 0
+        ? THREE.MathUtils.clamp((60000 / bpm) * 0.75, 180, 1400)
+        : 650;
+    this.audioAimHasTarget = true;
+    this.audioAimReturning = false;
+  }
+
+  public update(deltaSeconds: number, elapsedSeconds: number): boolean {
+    const nowMs = performance.now();
+    this.advanceAudioBlend(nowMs);
+    if (this.audioBeatPeak > 0.002) {
+      const pulseProgress = THREE.MathUtils.clamp(
+        (nowMs - this.audioBeatStartTime) / this.audioBeatDurationMs,
+        0,
+        1
+      );
+      this.audioBeatPulse =
+        this.audioBeatPeak * (1 - pulseProgress) * (1 - pulseProgress);
+      if (pulseProgress >= 1) this.audioBeatPeak = 0;
+    } else {
+      this.audioBeatPulse = 0;
+    }
+
     const rawProgress = this.transitionActive
       ? THREE.MathUtils.clamp(
           (performance.now() - this.transitionStartTime) / this.transitionDurationMs,
@@ -858,6 +1032,11 @@ export class LightingManager {
     const easedProgress = rawProgress * rawProgress * (3 - 2 * rawProgress);
 
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
+    this.updateAudioGroupResponses(deltaSeconds);
+    this.applyAudioOverlay();
+    if (!this.audioActive && this.audioBlend <= 0.002) {
+      this.audioFrame = null;
+    }
     if (rawProgress >= 1) {
       this.transitionActive = false;
     }
@@ -865,7 +1044,120 @@ export class LightingManager {
     const keyFixture = this.fixtures.find((fixture) => fixture.group === 'key');
     const animateDust =
       this.currentDustOpacity > 0.002 && (keyFixture?.light.intensity ?? 0) > 0.002;
-    return this.transitionActive || this.autoCycleOn || animateDust;
+    return (
+      this.transitionActive ||
+      this.autoCycleOn ||
+      animateDust ||
+      Math.abs(this.audioBlendTarget - this.audioBlend) > 0.002 ||
+      this.audioBeatPulse > 0.002 ||
+      this.audioAimReturning
+    );
+  }
+
+  private updateAudioGroupResponses(deltaSeconds: number) {
+    if (!this.audioActive || !this.audioFrame) return;
+
+    const sensitivity = this.audioSensitivity;
+    const bass = THREE.MathUtils.clamp(this.audioFrame.bass * sensitivity, 0, 1);
+    const mid = THREE.MathUtils.clamp(this.audioFrame.mid * sensitivity, 0, 1);
+    const treble = THREE.MathUtils.clamp(this.audioFrame.treble * sensitivity, 0, 1);
+    const rms = THREE.MathUtils.clamp(this.audioFrame.rms * sensitivity, 0, 1);
+    const beat = this.audioBeatPulse;
+    const bassFactor = this.audioBandFactor(bass, 0.045);
+    const keyFactor = Math.max(bassFactor, beat > 0.04 ? 0.7 + beat * 0.5 : 0);
+    this.audioGroupTargets[0] = keyFactor;
+    this.audioGroupTargets[1] =
+      beat > 0.08 ? Math.min(1.25, 0.78 + beat * 0.45) : bassFactor * 0.45;
+    this.audioGroupTargets[2] = this.audioBandFactor(mid, 0.04);
+    this.audioGroupTargets[3] = bassFactor;
+    this.audioGroupTargets[4] = this.audioBandFactor(rms, 0.035);
+    this.audioGroupTargets[5] = this.audioBandFactor(treble, 0.045);
+    this.audioGroupTargets[6] = this.audioBandFactor(mid, 0.035);
+    const smoothing = THREE.MathUtils.mapLinear(this.audioSmoothing, 0, 100, 22, 4);
+    for (let index = 0; index < this.audioGroupTargets.length; index++) {
+      this.audioGroupResponses[index] = THREE.MathUtils.damp(
+        this.audioGroupResponses[index],
+        this.audioGroupTargets[index],
+        smoothing,
+        deltaSeconds
+      );
+    }
+  }
+
+  private audioBandFactor(energy: number, gate: number) {
+    if (energy < gate) return 0.025;
+    return THREE.MathUtils.clamp(0.35 + energy * 1.7, 0.35, 1.25);
+  }
+
+  private getAudioGroupResponse(group: FixtureGroup) {
+    switch (group) {
+      case 'key':
+        return this.audioGroupResponses[0];
+      case 'corner':
+        return this.audioGroupResponses[1];
+      case 'fill':
+        return this.audioGroupResponses[2];
+      case 'columns':
+        return this.audioGroupResponses[3];
+      case 'top':
+        return this.audioGroupResponses[4];
+      case 'rim':
+        return this.audioGroupResponses[5];
+      case 'backdrop':
+        return this.audioGroupResponses[6];
+    }
+  }
+
+  private applyAudioOverlay() {
+    const frame = this.audioFrame;
+    const blend = this.audioBlend;
+    if (!frame || blend <= 0.002) return;
+
+    const sensitivity = this.audioSensitivity;
+    const mid = THREE.MathUtils.clamp(frame.mid * sensitivity, 0, 1);
+    const rms = THREE.MathUtils.clamp(frame.rms * sensitivity, 0, 1);
+
+    if (this.ambientEnabled) {
+      this.ambientLight.intensity += rms * 0.06 * blend;
+      this.hemisphereLight.intensity += rms * 0.035 * blend;
+    }
+    this.renderer.toneMappingExposure += rms * 0.06 * blend;
+    this.fog.density += mid * 0.00008 * blend;
+
+    for (const fixture of this.fixtures) {
+      const response = this.getAudioGroupResponse(fixture.group);
+      const responseScale = THREE.MathUtils.lerp(1, response, blend);
+
+      if (fixture.group === 'backdrop') {
+        if (fixture.light.power > 0.002) {
+          fixture.light.power *= responseScale;
+        }
+      } else if (fixture.light.intensity > 0.002) {
+        fixture.light.intensity *= responseScale;
+      }
+      fixture.light.visible = fixture.light.visible && responseScale > 0.05;
+
+      if (fixture.beam.visible) {
+        fixture.beamMaterial.opacity *= responseScale;
+      }
+      if (fixture.sourceGlowMaterial && fixture.sourceGlow?.visible) {
+        fixture.sourceGlowMaterial.opacity *= responseScale;
+      }
+      if (fixture.rimFlareMaterial && fixture.rimFlare?.visible) {
+        fixture.rimFlareMaterial.opacity *= responseScale;
+      }
+      if (fixture.backdropHaloMaterial && fixture.backdropHalo?.visible) {
+        fixture.backdropHaloMaterial.opacity *= responseScale;
+      }
+    }
+
+    if (this.dustMaterial && this.dustPoints?.visible) {
+      this.dustMaterial.opacity *= THREE.MathUtils.lerp(
+        1,
+        this.audioGroupResponses[0],
+        blend
+      );
+    }
   }
 
   private applyTransitionFrame(progress: number, elapsedSeconds: number) {
@@ -1015,6 +1307,13 @@ export class LightingManager {
         fixture.target.position
           .copy(fixture.startTarget)
           .lerp(fixture.targetTarget, progress);
+        if (this.audioActive && this.audioAimHasTarget && this.leftCornerEnabled) {
+          this.applyAudioAim(fixture, performance.now());
+        } else if (this.audioAimReturning) {
+          if (this.applyAudioAim(fixture, performance.now())) {
+            this.audioAimReturning = false;
+          }
+        }
       } else {
         fixture.target.position.set(
           fixture.baseTarget.x + motion * 0.045,
@@ -1094,6 +1393,17 @@ export class LightingManager {
     }
   }
 
+  private applyAudioAim(fixture: SpotlightFixture, nowMs: number) {
+    const progress = THREE.MathUtils.clamp(
+      (nowMs - this.audioAimStartTime) / this.audioAimDurationMs,
+      0,
+      1
+    );
+    const easedProgress = progress * progress * (3 - 2 * progress);
+    fixture.target.position.copy(this.audioAimStart).lerp(this.audioAimTarget, easedProgress);
+    return progress >= 1;
+  }
+
   private fadeOutSoftening(startOpacity: number, targetOpacity: number, progress: number): number {
     return targetOpacity < startOpacity ? 0.55 * progress : 0;
   }
@@ -1120,11 +1430,16 @@ export class LightingManager {
     this.dustUp.copy(this.dustDirection).cross(this.dustRight).normalize();
     const beamLength = keyFixture.light.position.distanceTo(keyFixture.target.position);
     const coneTangent = Math.tan(keyFixture.light.angle * 0.65);
+    const trebleEnergy = this.audioFrame
+      ? THREE.MathUtils.clamp(this.audioFrame.treble * this.audioSensitivity, 0, 1) *
+        this.audioBlend
+      : 0;
+    const dustSpeed = 1 + trebleEnergy * 0.85;
 
     for (let index = 0; index < this.dustPhases.length; index++) {
       const phase = this.dustPhases[index];
-      const alongRatio = (phase + elapsedSeconds * 0.035) % 1;
-      const angle = phase * Math.PI * 2 + elapsedSeconds * 0.18;
+      const alongRatio = (phase + elapsedSeconds * 0.035 * dustSpeed) % 1;
+      const angle = phase * Math.PI * 2 + elapsedSeconds * 0.18 * dustSpeed;
       const radius =
         alongRatio * beamLength * coneTangent * (0.42 + 0.35 * Math.sin(angle * 1.7));
       this.dustPosition

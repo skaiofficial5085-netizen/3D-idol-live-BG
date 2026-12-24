@@ -1,7 +1,10 @@
-import React from 'react';
-import { LockKeyhole, Palette, RotateCcw, Sun, Power } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { LockKeyhole, Minus, Palette, Plus, Power, RotateCcw, Sun, X } from 'lucide-react';
+import { AudioAnalyzer } from '../audio/AudioAnalyzer';
+import { AudioControls } from './AudioControls';
 import {
   AccentPalette,
+  AudioAnalysisFrame,
   LuxuryStudioState,
   LightingVibe,
   LightLevel,
@@ -16,6 +19,11 @@ interface LightingConsoleProps {
   titleText: StudioOverlayText;
   onTitleTextChange: (titleText: StudioOverlayText) => void;
   fps: number | null;
+  audioAnalyzer: AudioAnalyzer | null;
+  audioAnalysis: AudioAnalysisFrame | null;
+  onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
+  onAudioPlaybackChange: (playing: boolean) => void;
+  onRequestClose: () => void;
 }
 
 function isAccentPalette(value: string): value is AccentPalette {
@@ -67,7 +75,124 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   titleText,
   onTitleTextChange,
   fps,
+  audioAnalyzer,
+  audioAnalysis,
+  onAudioAnalysis,
+  onAudioPlaybackChange,
+  onRequestClose,
 }) => {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const positionRef = useRef(position);
+  const [minimized, setMinimized] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  const clampPosition = (left: number, top: number) => {
+    const panel = panelRef.current;
+    const stage = panel?.parentElement;
+    if (!panel || !stage) return { left, top };
+    const availableWidth = Math.min(stage.clientWidth, window.innerWidth);
+    const availableHeight = Math.min(stage.clientHeight, window.innerHeight);
+    return {
+      left: Math.max(0, Math.min(left, availableWidth - panel.offsetWidth)),
+      top: Math.max(0, Math.min(top, availableHeight - panel.offsetHeight)),
+    };
+  };
+
+  const applyPosition = (nextPosition: { left: number; top: number }) => {
+    positionRef.current = nextPosition;
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.left = `${nextPosition.left}px`;
+      panel.style.top = `${nextPosition.top}px`;
+    }
+  };
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const stage = panel?.parentElement;
+    if (!panel || !stage || !visible || panel.offsetWidth === 0) return;
+    if (!positionRef.current) {
+      const initial = clampPosition(
+        12,
+        (stage.clientHeight - panel.offsetHeight) / 2
+      );
+      positionRef.current = initial;
+      setPosition(initial);
+      applyPosition(initial);
+      return;
+    }
+    const clamped = clampPosition(positionRef.current.left, positionRef.current.top);
+    setPosition(clamped);
+    applyPosition(clamped);
+  }, [visible, minimized]);
+
+  useEffect(() => {
+    const movePointer = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applyPosition(clampPosition(
+        drag.left + event.clientX - drag.startX,
+        drag.top + event.clientY - drag.startY
+      ));
+    };
+    const finishPointer = (event: PointerEvent) => {
+      if (!dragRef.current || event.pointerId !== dragRef.current.pointerId) return;
+      event.stopPropagation();
+      dragRef.current = null;
+      setDragging(false);
+      setPosition(positionRef.current);
+    };
+    const clampOnResize = () => {
+      const panel = panelRef.current;
+      if (!panel || panel.offsetWidth === 0 || !positionRef.current) return;
+      const clamped = clampPosition(positionRef.current.left, positionRef.current.top);
+      applyPosition(clamped);
+      setPosition(clamped);
+    };
+
+    window.addEventListener('pointermove', movePointer, true);
+    window.addEventListener('pointerup', finishPointer, true);
+    window.addEventListener('pointercancel', finishPointer, true);
+    window.addEventListener('resize', clampOnResize);
+    return () => {
+      window.removeEventListener('pointermove', movePointer, true);
+      window.removeEventListener('pointerup', finishPointer, true);
+      window.removeEventListener('pointercancel', finishPointer, true);
+      window.removeEventListener('resize', clampOnResize);
+    };
+  }, []);
+
+  const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      event.button !== 0 ||
+      (event.target instanceof Element && event.target.closest('button'))
+    ) {
+      return;
+    }
+    const current = positionRef.current;
+    if (!current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      left: current.left,
+      top: current.top,
+    };
+    setDragging(true);
+  };
+
   const toggleLight = (key: keyof LuxuryStudioState) => {
     onChange((prev) => {
       const nextValue = !prev[key];
@@ -113,9 +238,54 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
 
   return (
     <div
+      ref={panelRef}
       id="lighting-console"
-      className={`${visible ? '' : 'hidden'} absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[92vw] max-w-3xl max-h-[calc(100%_-_1.5rem)] overflow-y-auto overscroll-contain bg-slate-900/85 backdrop-blur-xl border border-slate-700/60 rounded-2xl shadow-2xl p-2 text-slate-200 select-none`}
+      className={`${visible ? '' : 'hidden'} absolute z-20 max-h-[70vh] overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/80 text-slate-200 shadow-2xl backdrop-blur-md select-none`}
+      style={{
+        left: position?.left ?? undefined,
+        top: position?.top ?? undefined,
+        right: position ? undefined : '12px',
+        bottom: position ? undefined : '12px',
+        width: 'min(320px, 90vw)',
+        minWidth: 'min(300px, 90vw)',
+        maxWidth: '90vw',
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onWheel={(event) => event.stopPropagation()}
     >
+      <div
+        onPointerDown={startDrag}
+        className={`flex min-h-10 items-center justify-between gap-2 border-b border-slate-700/70 bg-slate-950/55 px-3 py-2 touch-none ${
+          dragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+      >
+        <span className="truncate text-xs font-semibold tracking-wide text-slate-100">
+          Bảng điều khiển Studio
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            title={minimized ? 'Mở rộng bảng điều khiển' : 'Thu nhỏ bảng điều khiển'}
+            aria-label={minimized ? 'Mở rộng bảng điều khiển' : 'Thu nhỏ bảng điều khiển'}
+            aria-expanded={!minimized}
+            onClick={() => setMinimized((previous) => !previous)}
+            className="rounded-md p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
+          >
+            {minimized ? <Plus className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            title="Đóng bảng điều khiển"
+            aria-label="Đóng bảng điều khiển"
+            onClick={onRequestClose}
+            className="rounded-md p-1 text-slate-300 hover:bg-rose-500/25 hover:text-rose-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+      {!minimized && (
+      <div className="max-h-[calc(70vh_-_2.75rem)] overflow-y-auto overscroll-contain p-2 [scrollbar-color:#475569_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-track]:bg-transparent">
       <div className="flex flex-col gap-2">
         {/* Top Row: Light Switches & Vibe / Level */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -559,7 +729,19 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             />
           </div>
         </details>
+        {audioAnalyzer && (
+          <AudioControls
+            analyzer={audioAnalyzer}
+            state={state}
+            onChange={onChange}
+            analysis={audioAnalysis}
+            onAnalysisUpdate={onAudioAnalysis}
+            onPlaybackChange={onAudioPlaybackChange}
+          />
+        )}
       </div>
+      </div>
+      )}
     </div>
   );
 };

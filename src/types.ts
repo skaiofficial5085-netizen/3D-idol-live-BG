@@ -7,6 +7,17 @@ export interface StudioOverlayText {
   heading: string;
 }
 
+export interface AudioAnalysisFrame {
+  rms: number;
+  bass: number;
+  mid: number;
+  treble: number;
+  beat: boolean;
+  beatStrength: number;
+  beatCount: number;
+  bpm: number | null;
+}
+
 export interface LuxuryStudioState {
   ambientLightOn: boolean;
   keyLightOn: boolean;
@@ -27,6 +38,9 @@ export interface LuxuryStudioState {
   shadowsEnabled: boolean;
   lightBeamsOn: boolean;
   autoCycleOn: boolean;
+  audioSyncOn: boolean;
+  audioSensitivity: number;
+  audioSmoothing: number;
   accentLightsOn: boolean;
   accentPalette: AccentPalette;
   vibe: LightingVibe;

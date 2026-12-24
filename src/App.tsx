@@ -1,9 +1,11 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { AudioAnalyzer } from './audio/AudioAnalyzer';
 import { StudioCanvas } from './components/StudioCanvas';
 import { LightingConsole } from './components/LightingConsole';
 import {
   AccentPalette,
+  AudioAnalysisFrame,
   LightLevel,
   LightingVibe,
   LuxuryStudioState,
@@ -34,6 +36,9 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   shadowsEnabled: true,
   lightBeamsOn: false,
   autoCycleOn: false,
+  audioSyncOn: false,
+  audioSensitivity: 1,
+  audioSmoothing: 58,
   accentLightsOn: false,
   accentPalette: 'bluePink',
   vibe: 'neutral',
@@ -165,6 +170,19 @@ function loadPersistedStudioState(): LuxuryStudioState {
     shadowsEnabled: readBoolean('shadowsEnabled', INITIAL_STUDIO_STATE.shadowsEnabled),
     lightBeamsOn: readBoolean('lightBeamsOn', INITIAL_STUDIO_STATE.lightBeamsOn),
     autoCycleOn: readBoolean('autoCycleOn', INITIAL_STUDIO_STATE.autoCycleOn),
+    audioSyncOn: readBoolean('audioSyncOn', INITIAL_STUDIO_STATE.audioSyncOn),
+    audioSensitivity: readNumber(
+      'audioSensitivity',
+      INITIAL_STUDIO_STATE.audioSensitivity,
+      0.5,
+      2.5
+    ),
+    audioSmoothing: readNumber(
+      'audioSmoothing',
+      INITIAL_STUDIO_STATE.audioSmoothing,
+      0,
+      100
+    ),
     accentLightsOn: readBoolean('accentLightsOn', INITIAL_STUDIO_STATE.accentLightsOn),
     accentPalette: readChoice(
       'accentPalette',
@@ -223,9 +241,27 @@ export default function App() {
   const [studioText, setStudioText] = useState<StudioOverlayText>(loadPersistedStudioText);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [titleVisible, setTitleVisible] = useState(true);
+  const [audioAnalyzer, setAudioAnalyzer] = useState<AudioAnalyzer | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
+
+  const handleAudioPlaybackChange = useCallback((playing: boolean) => {
+    setAudioPlaying(playing);
+  }, []);
+  const handleAudioAnalysis = useCallback((analysis: AudioAnalysisFrame) => {
+    setAudioAnalysis({ ...analysis });
+  }, []);
 
   const handleReset = useCallback(() => {
     setStudioState(INITIAL_STUDIO_STATE);
+  }, []);
+
+  useEffect(() => {
+    const analyzer = new AudioAnalyzer();
+    setAudioAnalyzer(analyzer);
+    return () => {
+      analyzer.dispose();
+    };
   }, []);
 
   useEffect(() => {
@@ -281,65 +317,77 @@ export default function App() {
   }, [studioText]);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none flex items-center justify-center font-sans">
-      {/* 16:9 Widescreen Luxury Studio Canvas Wrapper */}
-      <div className="relative w-full h-full max-w-[177.78vh] max-h-[56.25vw] aspect-video bg-[#f8f9fb] shadow-2xl overflow-hidden">
-        <StudioCanvas
-          studioState={studioState}
-          onFpsUpdate={setFps}
-        />
+    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans select-none">
+      <div
+        className={`studio-workspace absolute inset-0 flex items-center justify-center ${
+          controlsVisible ? 'studio-workspace--panel-open' : ''
+        }`}
+      >
+        {/* 16:9 stage scales into the space reserved beside the floating controls. */}
+        <div className="relative w-full max-w-[177.78vh] max-h-[56.25vw] aspect-video overflow-hidden bg-[#f8f9fb] shadow-2xl">
+          <StudioCanvas
+            studioState={studioState}
+            onFpsUpdate={setFps}
+            audioAnalyzer={audioAnalyzer}
+            audioPlaying={audioPlaying}
+            onAudioAnalysis={handleAudioAnalysis}
+          />
 
-        {/* Minimalist Top Title (No text or people in 3D scene) */}
-        {titleVisible && (
-          <div className="absolute top-6 left-8 z-10 pointer-events-none flex flex-col">
-            {studioText.eyebrow && (
-              <span className="text-[10px] font-bold tracking-[0.3em] uppercase text-amber-600/90 font-mono">
-                {studioText.eyebrow}
-              </span>
-            )}
-            {studioText.heading && (
-              <h1 className="font-serif text-xl sm:text-2xl text-slate-800 tracking-wide font-normal mt-0.5">
-                {studioText.heading}
-              </h1>
-            )}
+          {titleVisible && (
+            <div className="pointer-events-none absolute left-8 top-6 z-10 flex flex-col">
+              {studioText.eyebrow && (
+                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-amber-600/90">
+                  {studioText.eyebrow}
+                </span>
+              )}
+              {studioText.heading && (
+                <h1 className="mt-0.5 font-serif text-xl font-normal tracking-wide text-slate-800 sm:text-2xl">
+                  {studioText.heading}
+                </h1>
+              )}
+            </div>
+          )}
+
+          <div className="absolute right-6 top-5 z-30 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setControlsVisible((visible) => !visible)}
+              aria-expanded={controlsVisible}
+              aria-controls="lighting-console"
+              title={controlsVisible ? 'Ẩn bảng điều khiển' : 'Hiện bảng điều khiển'}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white"
+            >
+              {controlsVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>{controlsVisible ? 'Ẩn điều khiển' : 'Hiện điều khiển'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTitleVisible((visible) => !visible)}
+              aria-pressed={!titleVisible}
+              title={titleVisible ? 'Ẩn tiêu đề' : 'Hiện tiêu đề'}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white"
+            >
+              {titleVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>{titleVisible ? 'Ẩn chữ' : 'Hiện chữ'}</span>
+            </button>
           </div>
-        )}
-
-        <div className="absolute top-5 right-6 z-30 flex gap-2">
-          <button
-            type="button"
-            onClick={() => setControlsVisible((visible) => !visible)}
-            aria-expanded={controlsVisible}
-            aria-controls="lighting-console"
-            title={controlsVisible ? 'Ẩn bảng điều khiển' : 'Hiện bảng điều khiển'}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white cursor-pointer"
-          >
-            {controlsVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            <span>{controlsVisible ? 'Ẩn điều khiển' : 'Hiện điều khiển'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTitleVisible((visible) => !visible)}
-            aria-pressed={!titleVisible}
-            title={titleVisible ? 'Ẩn tiêu đề' : 'Hiện tiêu đề'}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white cursor-pointer"
-          >
-            {titleVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            <span>{titleVisible ? 'Ẩn chữ' : 'Hiện chữ'}</span>
-          </button>
         </div>
-
-        {/* Floating bottom lighting console */}
-        <LightingConsole
-          visible={controlsVisible}
-          state={studioState}
-          onChange={setStudioState}
-          onReset={handleReset}
-          titleText={studioText}
-          onTitleTextChange={setStudioText}
-          fps={fps}
-        />
       </div>
+
+      <LightingConsole
+        visible={controlsVisible}
+        state={studioState}
+        onChange={setStudioState}
+        onReset={handleReset}
+        titleText={studioText}
+        onTitleTextChange={setStudioText}
+        fps={fps}
+        audioAnalyzer={audioAnalyzer}
+        audioAnalysis={audioAnalysis}
+        onAudioAnalysis={handleAudioAnalysis}
+        onAudioPlaybackChange={handleAudioPlaybackChange}
+        onRequestClose={() => setControlsVisible(false)}
+      />
     </div>
   );
 }

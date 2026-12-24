@@ -1,1 +1,21 @@
 @import "tailwindcss";
+
+.studio-workspace {
+  transition: padding-left 280ms ease-out;
+}
+
+.studio-workspace--panel-open {
+  padding-left: clamp(0px, calc(100vw - 440px), 360px);
+}
+
+@media (max-width: 720px) {
+  .studio-workspace--panel-open {
+    padding-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-workspace {
+    transition: none;
+  }
+}

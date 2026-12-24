@@ -2,6 +2,50 @@ export type LightingVibe = 'neutral' | 'warm' | 'cool' | 'sunset';
 export type LightLevel = 'dark' | 'medium' | 'bright';
 export type AccentPalette = 'bluePink' | 'violet' | 'cyan';
 
+export type AudioLightId =
+  | 'ambient'
+  | 'key'
+  | 'corner'
+  | 'fill'
+  | 'columns'
+  | 'top'
+  | 'rim'
+  | 'backdrop'
+  | 'lantern';
+
+export type AudioBandSource = 'bass' | 'mid' | 'treble' | 'rms' | 'beat';
+export type AudioPhase = 'intro' | 'build' | 'groove' | 'drop';
+export type AudioPresetId = 'luxuryBright' | 'cinematicContrast' | 'stageGroove' | 'custom';
+
+export interface AudioLightChannelConfig {
+  enabled: boolean;
+  band: AudioBandSource;
+  minLevel: number;
+  maxLevel: number;
+  angleSpread: number;
+  penumbraShift: number;
+  blurGlow: number;
+  colorShift: number;
+  beatFlash: number;
+  aimSweep: number;
+}
+
+export interface AudioAtmosphereConfig {
+  beamBoost: number;
+  fogBoost: number;
+  exposurePulse: number;
+  attackSpeed: number;
+  releaseSpeed: number;
+  softLimiter: number;
+}
+
+export interface AudioSyncProfile {
+  preset: AudioPresetId;
+  autoPhaseEnabled: boolean;
+  atmosphere: AudioAtmosphereConfig;
+  channels: Record<AudioLightId, AudioLightChannelConfig>;
+}
+
 export interface StudioOverlayText {
   eyebrow: string;
   heading: string;
@@ -16,6 +60,9 @@ export interface AudioAnalysisFrame {
   beatStrength: number;
   beatCount: number;
   bpm: number | null;
+  energy: number;
+  phase: AudioPhase;
+  channelLevels?: Record<AudioLightId, number>;
 }
 
 export interface LuxuryStudioState {
@@ -41,6 +88,7 @@ export interface LuxuryStudioState {
   audioSyncOn: boolean;
   audioSensitivity: number;
   audioSmoothing: number;
+  audioProfile: AudioSyncProfile;
   accentLightsOn: boolean;
   accentPalette: AccentPalette;
   vibe: LightingVibe;

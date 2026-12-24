@@ -153,10 +153,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         currentState.audioSensitivity,
         currentState.audioSmoothing,
         currentState.fadeDurationMs,
-        nowFrame
+        nowFrame,
+        currentState.audioProfile
       );
       if (audioFrame && nowFrame - lastAudioUiUpdate >= 100) {
-        onAudioAnalysisRef.current({ ...audioFrame });
+        onAudioAnalysisRef.current({
+          ...audioFrame,
+          channelLevels: { ...lightingManager.getAudioChannelLevels() },
+        });
         lastAudioUiUpdate = nowFrame;
       }
 

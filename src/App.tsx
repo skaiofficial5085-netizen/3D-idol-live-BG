@@ -1,8 +1,9 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, Moon, PanelLeftClose, PanelLeftOpen, Sun, Type } from 'lucide-react';
 import { AudioAnalyzer } from './audio/AudioAnalyzer';
 import { StudioCanvas } from './components/StudioCanvas';
 import { LightingConsole } from './components/LightingConsole';
+import { createDefaultAudioProfile, validateAudioProfile } from './audio/audioPresets';
 import {
   AccentPalette,
   AudioAnalysisFrame,
@@ -14,7 +15,10 @@ import {
 
 const STUDIO_STATE_STORAGE_KEY = 'greek-studio-lighting-state-v1';
 const STUDIO_TEXT_STORAGE_KEY = 'greek-studio-overlay-text-v1';
+const STUDIO_THEME_STORAGE_KEY = 'greek-studio-theme-v1';
 const ZOOM_PRESETS = [50, 75, 100, 125, 150];
+
+type UiTheme = 'light' | 'dark';
 
 const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   ambientLightOn: true,
@@ -39,6 +43,7 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   audioSyncOn: false,
   audioSensitivity: 1,
   audioSmoothing: 58,
+  audioProfile: createDefaultAudioProfile('luxuryBright'),
   accentLightsOn: false,
   accentPalette: 'bluePink',
   vibe: 'neutral',
@@ -71,6 +76,16 @@ function isLightLevel(value: unknown): value is LightLevel {
 
 function isAccentPalette(value: unknown): value is AccentPalette {
   return value === 'bluePink' || value === 'violet' || value === 'cyan';
+}
+
+function loadPersistedTheme(): UiTheme {
+  try {
+    const saved = window.localStorage.getItem(STUDIO_THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'light';
 }
 
 function loadPersistedStudioState(): LuxuryStudioState {
@@ -116,7 +131,7 @@ function loadPersistedStudioState(): LuxuryStudioState {
     return fallback;
   };
   const readChoice = <T extends string,>(
-    key: string,
+    _key: string,
     value: unknown,
     isValid: (candidate: unknown) => candidate is T,
     fallback: T
@@ -183,6 +198,7 @@ function loadPersistedStudioState(): LuxuryStudioState {
       0,
       100
     ),
+    audioProfile: validateAudioProfile(savedState.audioProfile),
     accentLightsOn: readBoolean('accentLightsOn', INITIAL_STUDIO_STATE.accentLightsOn),
     accentPalette: readChoice(
       'accentPalette',
@@ -239,8 +255,11 @@ export default function App() {
   const [studioState, setStudioState] = useState<LuxuryStudioState>(loadPersistedStudioState);
   const [fps, setFps] = useState<number | null>(null);
   const [studioText, setStudioText] = useState<StudioOverlayText>(loadPersistedStudioText);
+  const [theme, setTheme] = useState<UiTheme>(loadPersistedTheme);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [titleVisible, setTitleVisible] = useState(true);
+  const [allUiHidden, setAllUiHidden] = useState(false);
+  const [showRestoreHint, setShowRestoreHint] = useState(false);
   const [audioAnalyzer, setAudioAnalyzer] = useState<AudioAnalyzer | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
@@ -255,6 +274,46 @@ export default function App() {
   const handleReset = useCallback(() => {
     setStudioState(INITIAL_STUDIO_STATE);
   }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const hideAllUi = useCallback(() => {
+    setAllUiHidden(true);
+    setShowRestoreHint(true);
+  }, []);
+
+  const restoreAllUi = useCallback(() => {
+    setAllUiHidden(false);
+    setShowRestoreHint(false);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem(STUDIO_THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (!showRestoreHint) return;
+    const timer = window.setTimeout(() => setShowRestoreHint(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [showRestoreHint]);
+
+  useEffect(() => {
+    if (!allUiHidden) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        restoreAllUi();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [allUiHidden, restoreAllUi]);
 
   useEffect(() => {
     const analyzer = new AudioAnalyzer();
@@ -317,14 +376,36 @@ export default function App() {
   }, [studioText]);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 font-sans select-none">
-      <div
-        className={`studio-workspace absolute inset-0 flex items-center justify-center ${
-          controlsVisible ? 'studio-workspace--panel-open' : ''
-        }`}
+    <div className="studio-marble-backdrop flex h-dvh w-screen flex-col-reverse overflow-hidden font-sans text-slate-800 transition-colors duration-200 select-none dark:text-slate-100 lg:flex-row">
+      {!allUiHidden && controlsVisible && (
+        <aside
+          aria-label="Bảng điều khiển studio"
+          className="z-20 flex h-[48dvh] w-full shrink-0 flex-col border-t border-slate-900/10 bg-white/75 shadow-[0_-8px_30px_rgba(15,23,42,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/80 dark:shadow-[0_-8px_30px_rgba(0,0,0,0.4)] lg:h-full lg:w-[392px] lg:border-t-0 lg:border-r lg:shadow-[12px_0_40px_rgba(15,23,42,0.06)] lg:dark:shadow-[12px_0_40px_rgba(0,0,0,0.4)] xl:w-[416px]"
+        >
+          <LightingConsole
+            visible={controlsVisible}
+            state={studioState}
+            onChange={setStudioState}
+            onReset={handleReset}
+            titleText={studioText}
+            onTitleTextChange={setStudioText}
+            fps={fps}
+            audioAnalyzer={audioAnalyzer}
+            audioAnalysis={audioAnalysis}
+            onAudioAnalysis={handleAudioAnalysis}
+            onAudioPlaybackChange={handleAudioPlaybackChange}
+            onRequestClose={() => setControlsVisible(false)}
+          />
+        </aside>
+      )}
+
+      <main
+        onDoubleClick={() => {
+          if (allUiHidden) restoreAllUi();
+        }}
+        className="relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden bg-[#f8f9fb] dark:bg-slate-950"
       >
-        {/* 16:9 stage scales into the space reserved beside the floating controls. */}
-        <div className="relative w-full max-w-[177.78vh] max-h-[56.25vw] aspect-video overflow-hidden bg-[#f8f9fb] shadow-2xl">
+        <div className="h-full w-full">
           <StudioCanvas
             studioState={studioState}
             onFpsUpdate={setFps}
@@ -332,62 +413,105 @@ export default function App() {
             audioPlaying={audioPlaying}
             onAudioAnalysis={handleAudioAnalysis}
           />
+        </div>
 
-          {titleVisible && (
-            <div className="pointer-events-none absolute left-8 top-6 z-10 flex flex-col">
-              {studioText.eyebrow && (
-                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-amber-600/90">
-                  {studioText.eyebrow}
-                </span>
-              )}
-              {studioText.heading && (
-                <h1 className="mt-0.5 font-serif text-xl font-normal tracking-wide text-slate-800 sm:text-2xl">
-                  {studioText.heading}
-                </h1>
-              )}
-            </div>
-          )}
+        {!allUiHidden && titleVisible && (
+          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-14rem)] flex-col rounded-2xl border border-slate-900/8 bg-white/70 px-3.5 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-950/70 sm:left-6 sm:top-5 sm:max-w-[55%] sm:px-4 sm:py-2.5">
+            {studioText.eyebrow && (
+              <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.24em] text-amber-700 dark:text-amber-400">
+                {studioText.eyebrow}
+              </span>
+            )}
+            {studioText.heading && (
+              <h1 className="mt-0.5 truncate font-serif text-base font-medium tracking-wide text-slate-900 dark:text-slate-100 sm:text-xl">
+                {studioText.heading}
+              </h1>
+            )}
+          </div>
+        )}
 
-          <div className="absolute right-6 top-5 z-30 flex gap-2">
+        {!allUiHidden ? (
+          <div className="absolute right-3 top-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1.5 sm:right-5 sm:top-4 sm:gap-2">
             <button
               type="button"
               onClick={() => setControlsVisible((visible) => !visible)}
               aria-expanded={controlsVisible}
               aria-controls="lighting-console"
               title={controlsVisible ? 'Ẩn bảng điều khiển' : 'Hiện bảng điều khiển'}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900/10 bg-white/80 px-2.5 py-2 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition-all hover:bg-white hover:text-slate-900 active:scale-[0.98] dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white sm:px-3"
             >
-              {controlsVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              <span>{controlsVisible ? 'Ẩn điều khiển' : 'Hiện điều khiển'}</span>
+              {controlsVisible ? (
+                <PanelLeftClose className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              )}
+              <span className="hidden sm:inline">{controlsVisible ? 'Ẩn bảng' : 'Mở bảng'}</span>
             </button>
+
             <button
               type="button"
               onClick={() => setTitleVisible((visible) => !visible)}
               aria-pressed={!titleVisible}
-              title={titleVisible ? 'Ẩn tiêu đề' : 'Hiện tiêu đề'}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/85 px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur transition-colors hover:bg-white"
+              title={titleVisible ? 'Ẩn chữ tiêu đề' : 'Hiện chữ tiêu đề'}
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900/10 bg-white/80 px-2.5 py-2 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition-all hover:bg-white hover:text-slate-900 active:scale-[0.98] dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white sm:px-3"
             >
-              {titleVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              <span>{titleVisible ? 'Ẩn chữ' : 'Hiện chữ'}</span>
+              <Type className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+              <span className="hidden sm:inline">{titleVisible ? 'Ẩn chữ' : 'Hiện chữ'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900/10 bg-white/80 px-2.5 py-2 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition-all hover:bg-white hover:text-slate-900 active:scale-[0.98] dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white sm:px-3"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
+              )}
+              <span className="hidden sm:inline">{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={hideAllUi}
+              title="Ẩn toàn bộ UI (Nhấn Esc hoặc chạm đúp để hiện lại)"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900/15 bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-sm backdrop-blur-md transition-all hover:bg-slate-800 active:scale-[0.98] dark:border-amber-400/30 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              <span>Hide all UI</span>
             </button>
           </div>
-        </div>
-      </div>
+        ) : (
+          <>
+            {/* Invisible corner hover/focus trigger so pure full-screen captures show zero UI when idle */}
+            <div className="group absolute right-0 top-0 z-40 p-4">
+              <button
+                type="button"
+                onClick={restoreAllUi}
+                title="Hiện lại toàn bộ UI (Esc)"
+                aria-label="Hiện lại toàn bộ UI"
+                className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-900/15 bg-white/90 px-3 py-2 text-xs font-semibold text-slate-800 opacity-0 shadow-md backdrop-blur-md transition-opacity duration-200 group-hover:opacity-100 focus-visible:opacity-100 dark:border-white/15 dark:bg-slate-900/90 dark:text-slate-100"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>Hiện UI</span>
+              </button>
+            </div>
 
-      <LightingConsole
-        visible={controlsVisible}
-        state={studioState}
-        onChange={setStudioState}
-        onReset={handleReset}
-        titleText={studioText}
-        onTitleTextChange={setStudioText}
-        fps={fps}
-        audioAnalyzer={audioAnalyzer}
-        audioAnalysis={audioAnalysis}
-        onAudioAnalysis={handleAudioAnalysis}
-        onAudioPlaybackChange={handleAudioPlaybackChange}
-        onRequestClose={() => setControlsVisible(false)}
-      />
+            {showRestoreHint && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-xl border border-slate-900/10 bg-white/85 px-4 py-2 text-xs font-medium text-slate-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-slate-900/85 dark:text-slate-100"
+              >
+                Đã ẩn toàn bộ UI · Nhấn Esc hoặc chạm đúp để hiện lại
+              </div>
+            )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

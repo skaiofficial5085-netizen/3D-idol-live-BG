@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import {
   AudioAnalysisFrame,
+  AudioBandSource,
+  AudioLightId,
+  AudioPhase,
+  AudioSyncProfile,
   LuxuryStudioState,
   LightingVibe,
   LightLevel,
 } from '../types';
+import { AUDIO_LIGHT_IDS, createDefaultAudioProfile } from '../audio/audioPresets';
 import {
   createAnamorphicFlareTexture,
   createDiffusedPanelTexture,
@@ -241,7 +246,26 @@ export class LightingManager {
   private readonly audioAimTarget = new THREE.Vector3();
   private readonly dustPhases = new Float32Array(28);
   private readonly audioGroupTargets = new Float32Array(7);
-  private readonly audioGroupResponses = new Float32Array(7).fill(1);
+  private readonly audioGroupResponses = new Float32Array(9).fill(1);
+  private readonly audioChannelLevels: Record<AudioLightId, number> = {
+    ambient: 0,
+    key: 0,
+    corner: 0,
+    fill: 0,
+    columns: 0,
+    top: 0,
+    rim: 0,
+    backdrop: 0,
+    lantern: 0,
+  };
+  private readonly audioWarmColor = new THREE.Color(0xffd7a1);
+  private readonly audioCoolColor = new THREE.Color(0x9ec6f2);
+  private readonly audioAccentColor = new THREE.Color(0xfff4e0);
+  private readonly audioTempColor = new THREE.Color();
+  private audioColorPhase = 0;
+  private audioProfile: AudioSyncProfile = createDefaultAudioProfile('luxuryBright');
+  private audioLastElapsed = 0;
+  private audioLastShadowFovUpdate = 0;
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private dustPositions: Float32Array | null = null;
   private dustMaterial: THREE.PointsMaterial | null = null;
@@ -274,6 +298,8 @@ export class LightingManager {
     beatStrength: 0,
     beatCount: 0,
     bpm: null,
+    energy: 0,
+    phase: 'intro',
   };
   private audioSensitivity = 1;
   private audioSmoothing = 58;
@@ -896,8 +922,13 @@ export class LightingManager {
     sensitivity: number,
     smoothing: number,
     fadeDurationMs: number,
-    nowMs: number
+    nowMs: number,
+    profile?: AudioSyncProfile
   ) {
+    if (profile) {
+      this.audioProfile = profile;
+    }
+
     const shouldBeActive = enabled && frame !== null;
     if (shouldBeActive !== this.audioActive) {
       this.advanceAudioBlend(nowMs);
@@ -924,6 +955,8 @@ export class LightingManager {
       this.audioFrameSnapshot.beatStrength = frame.beatStrength;
       this.audioFrameSnapshot.beatCount = frame.beatCount;
       this.audioFrameSnapshot.bpm = frame.bpm;
+      this.audioFrameSnapshot.energy = frame.energy;
+      this.audioFrameSnapshot.phase = frame.phase;
       this.audioFrame = this.audioFrameSnapshot;
     }
     this.audioSensitivity = THREE.MathUtils.clamp(sensitivity, 0.5, 2.5);
@@ -940,6 +973,10 @@ export class LightingManager {
       this.audioBeatDurationMs = this.getAudioFadeDuration(frame.bpm, fadeDurationMs);
       this.beginAudioBeatAim(frame.beatCount, frame.bpm, nowMs);
     }
+  }
+
+  public getAudioChannelLevels(): Record<AudioLightId, number> {
+    return this.audioChannelLevels;
   }
 
   private advanceAudioBlend(nowMs: number) {
@@ -1031,11 +1068,13 @@ export class LightingManager {
       : 1;
     const easedProgress = rawProgress * rawProgress * (3 - 2 * rawProgress);
 
+    this.audioLastElapsed = elapsedSeconds;
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
     this.updateAudioGroupResponses(deltaSeconds);
-    this.applyAudioOverlay();
+    this.applyAudioOverlay(elapsedSeconds, nowMs);
     if (!this.audioActive && this.audioBlend <= 0.002) {
       this.audioFrame = null;
+      for (const id of AUDIO_LIGHT_IDS) this.audioChannelLevels[id] = 0;
     }
     if (rawProgress >= 1) {
       this.transitionActive = false;
@@ -1054,79 +1093,216 @@ export class LightingManager {
     );
   }
 
+  private getBandSignal(band: AudioBandSource, frame: AudioAnalysisFrame): number {
+    const sens = this.audioSensitivity;
+    let raw = 0;
+    switch (band) {
+      case 'bass':
+        raw = frame.bass * sens * 1.65;
+        break;
+      case 'mid':
+        raw = frame.mid * sens * 1.85;
+        break;
+      case 'treble':
+        raw = frame.treble * sens * 2.1;
+        break;
+      case 'rms':
+        raw = frame.rms * sens * 2.25;
+        break;
+      case 'beat':
+        raw = Math.max(this.audioBeatPulse * 1.15, frame.bass * sens * 0.75);
+        break;
+    }
+    return THREE.MathUtils.clamp(raw, 0, 1);
+  }
+
+  private getPhaseMultiplier(id: AudioLightId, phase: AudioPhase): number {
+    if (!this.audioProfile.autoPhaseEnabled) return 1;
+    const isBrightPreset = this.audioProfile.preset === 'luxuryBright';
+
+    if (isBrightPreset) {
+      switch (phase) {
+        case 'intro':
+          if (id === 'rim' || id === 'lantern' || id === 'backdrop') return 1.04;
+          if (id === 'ambient' || id === 'fill') return 0.92;
+          return 0.94;
+        case 'build':
+          if (id === 'corner' || id === 'backdrop') return 1.1;
+          return 1.0;
+        case 'groove':
+          return 1.02;
+        case 'drop':
+          if (id === 'rim' || id === 'backdrop' || id === 'columns') return 1.14;
+          return 1.06;
+      }
+    }
+
+    switch (phase) {
+      case 'intro':
+        if (id === 'lantern') return 1.25;
+        if (id === 'rim') return 1.08;
+        if (id === 'corner') return 0.62;
+        if (id === 'backdrop') return 0.48;
+        if (id === 'ambient' || id === 'fill') return 0.35;
+        return 0.52;
+      case 'build':
+        if (id === 'corner' || id === 'backdrop') return 1.08;
+        if (id === 'ambient' || id === 'fill') return 0.68;
+        return 0.85;
+      case 'groove':
+        return 1.0;
+      case 'drop':
+        if (id === 'key' || id === 'rim' || id === 'backdrop' || id === 'columns') return 1.18;
+        return 1.08;
+    }
+  }
+
+  private softLimit(value: number, limit: number): number {
+    const safeLimit = Math.max(0.5, limit);
+    const kneeStart = safeLimit * 0.82;
+    if (value <= kneeStart) return value;
+    const excess = value - kneeStart;
+    const headroom = Math.max(0.18, safeLimit * 0.32);
+    return kneeStart + (excess * headroom) / (excess + headroom);
+  }
+
   private updateAudioGroupResponses(deltaSeconds: number) {
     if (!this.audioActive || !this.audioFrame) return;
 
-    const sensitivity = this.audioSensitivity;
-    const bass = THREE.MathUtils.clamp(this.audioFrame.bass * sensitivity, 0, 1);
-    const mid = THREE.MathUtils.clamp(this.audioFrame.mid * sensitivity, 0, 1);
-    const treble = THREE.MathUtils.clamp(this.audioFrame.treble * sensitivity, 0, 1);
-    const rms = THREE.MathUtils.clamp(this.audioFrame.rms * sensitivity, 0, 1);
-    const beat = this.audioBeatPulse;
-    const bassFactor = this.audioBandFactor(bass, 0.045);
-    const keyFactor = Math.max(bassFactor, beat > 0.04 ? 0.7 + beat * 0.5 : 0);
-    this.audioGroupTargets[0] = keyFactor;
-    this.audioGroupTargets[1] =
-      beat > 0.08 ? Math.min(1.25, 0.78 + beat * 0.45) : bassFactor * 0.45;
-    this.audioGroupTargets[2] = this.audioBandFactor(mid, 0.04);
-    this.audioGroupTargets[3] = bassFactor;
-    this.audioGroupTargets[4] = this.audioBandFactor(rms, 0.035);
-    this.audioGroupTargets[5] = this.audioBandFactor(treble, 0.045);
-    this.audioGroupTargets[6] = this.audioBandFactor(mid, 0.035);
-    const smoothing = THREE.MathUtils.mapLinear(this.audioSmoothing, 0, 100, 22, 4);
-    for (let index = 0; index < this.audioGroupTargets.length; index++) {
-      this.audioGroupResponses[index] = THREE.MathUtils.damp(
-        this.audioGroupResponses[index],
-        this.audioGroupTargets[index],
-        smoothing,
-        deltaSeconds
-      );
+    const frame = this.audioFrame;
+    const atmosphere = this.audioProfile.atmosphere;
+    const smoothFactor = THREE.MathUtils.mapLinear(this.audioSmoothing, 0, 100, 1.45, 0.55);
+    const attackRate = atmosphere.attackSpeed * smoothFactor;
+    const releaseRate = atmosphere.releaseSpeed * smoothFactor;
+
+    for (let index = 0; index < AUDIO_LIGHT_IDS.length; index++) {
+      const id = AUDIO_LIGHT_IDS[index];
+      const channel = this.audioProfile.channels[id];
+      const targetSignal = channel.enabled ? this.getBandSignal(channel.band, frame) : 0;
+      const current = this.audioGroupResponses[index];
+      const rate = targetSignal > current ? attackRate : releaseRate;
+      const next = THREE.MathUtils.damp(current, targetSignal, rate, deltaSeconds);
+      this.audioGroupResponses[index] = next;
+      this.audioChannelLevels[id] = THREE.MathUtils.clamp(next, 0, 1);
     }
+
+    // Smooth phrase alternation between warm amber & cool ice-blue washes (matches SK LIVE reference)
+    const targetColorPhase =
+      this.audioProfile.preset === 'luxuryBright'
+        ? frame.phase === 'intro'
+          ? 0.25
+          : frame.phase === 'drop'
+            ? 0.85
+            : 0.55
+        : this.audioProfile.preset === 'cinematicContrast'
+          ? Math.floor(frame.beatCount / 4) % 2 === 0
+            ? 0
+            : 1
+          : Math.floor(frame.beatCount / 2) % 2 === 0
+            ? 0
+            : 1;
+    const colorLerpRate = this.audioProfile.preset === 'stageGroove' ? 4.8 : 2.1;
+    this.audioColorPhase = THREE.MathUtils.damp(
+      this.audioColorPhase,
+      targetColorPhase,
+      colorLerpRate,
+      deltaSeconds
+    );
   }
 
-  private audioBandFactor(energy: number, gate: number) {
-    if (energy < gate) return 0.025;
-    return THREE.MathUtils.clamp(0.35 + energy * 1.7, 0.35, 1.25);
+  private getAudioSignalById(id: AudioLightId): number {
+    const idx = AUDIO_LIGHT_IDS.indexOf(id);
+    return idx >= 0 ? this.audioGroupResponses[idx] : 0;
   }
 
-  private getAudioGroupResponse(group: FixtureGroup) {
-    switch (group) {
-      case 'key':
-        return this.audioGroupResponses[0];
-      case 'corner':
-        return this.audioGroupResponses[1];
-      case 'fill':
-        return this.audioGroupResponses[2];
-      case 'columns':
-        return this.audioGroupResponses[3];
-      case 'top':
-        return this.audioGroupResponses[4];
-      case 'rim':
-        return this.audioGroupResponses[5];
-      case 'backdrop':
-        return this.audioGroupResponses[6];
-    }
-  }
-
-  private applyAudioOverlay() {
+  private applyAudioOverlay(elapsedSeconds: number, nowMs: number) {
     const frame = this.audioFrame;
     const blend = this.audioBlend;
     if (!frame || blend <= 0.002) return;
 
-    const sensitivity = this.audioSensitivity;
-    const mid = THREE.MathUtils.clamp(frame.mid * sensitivity, 0, 1);
-    const rms = THREE.MathUtils.clamp(frame.rms * sensitivity, 0, 1);
+    const atmosphere = this.audioProfile.atmosphere;
+    const limiter = atmosphere.softLimiter;
+    const rms = THREE.MathUtils.clamp(frame.rms * this.audioSensitivity * 1.9, 0, 1);
+    const mid = THREE.MathUtils.clamp(frame.mid * this.audioSensitivity * 1.8, 0, 1);
+    const beatPulse = this.audioBeatPulse;
 
-    if (this.ambientEnabled) {
-      this.ambientLight.intensity += rms * 0.06 * blend;
-      this.hemisphereLight.intensity += rms * 0.035 * blend;
+    // 1. Ambient & Hemisphere channel
+    const ambientCfg = this.audioProfile.channels.ambient;
+    if (this.ambientEnabled && ambientCfg.enabled) {
+      const sig = this.getAudioSignalById('ambient');
+      const phaseMul = this.getPhaseMultiplier('ambient', frame.phase);
+      const rawScale =
+        THREE.MathUtils.lerp(ambientCfg.minLevel, ambientCfg.maxLevel, sig) * phaseMul +
+        beatPulse * ambientCfg.beatFlash * 0.45;
+      const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter), blend);
+      this.ambientLight.intensity *= limitedScale;
+      this.hemisphereLight.intensity *= limitedScale;
+
+      if (ambientCfg.colorShift > 0.005) {
+        const shiftAmount = Math.min(0.45, ambientCfg.colorShift * sig * blend);
+        this.audioTempColor.copy(this.audioCoolColor).lerp(this.audioWarmColor, mid);
+        this.ambientLight.color.lerp(this.audioTempColor, shiftAmount);
+      }
     }
-    this.renderer.toneMappingExposure += rms * 0.06 * blend;
-    this.fog.density += mid * 0.00008 * blend;
 
+    // 2. Lantern PointLight channel
+    const lanternCfg = this.audioProfile.channels.lantern;
+    if (lanternCfg.enabled && this.lanternPointLight.intensity > 0.001) {
+      const sig = this.getAudioSignalById('lantern');
+      const phaseMul = this.getPhaseMultiplier('lantern', frame.phase);
+      const organicFlicker = 1 + Math.sin(elapsedSeconds * 11.5) * 0.08;
+      const rawScale =
+        THREE.MathUtils.lerp(lanternCfg.minLevel, lanternCfg.maxLevel, sig) *
+          phaseMul *
+          organicFlicker +
+        beatPulse * lanternCfg.beatFlash * 0.6;
+      const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter * 1.2), blend);
+      this.lanternPointLight.intensity *= limitedScale;
+      if (lanternCfg.colorShift > 0.005) {
+        this.lanternPointLight.color.lerp(
+          this.audioWarmColor,
+          Math.min(0.55, lanternCfg.colorShift * sig * blend)
+        );
+      }
+    }
+
+    // 3. Global Exposure, Fog Boost & Subtle Backdrop Tone Wash
+    const exposureBoost =
+      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.45) * blend;
+    this.renderer.toneMappingExposure = this.softLimit(
+      this.renderer.toneMappingExposure + exposureBoost,
+      1.32
+    );
+    this.fog.density += (mid * 0.0024 * atmosphere.fogBoost + rms * 0.0012 * atmosphere.fogBoost) * blend;
+
+    const backdropShiftCfg = this.audioProfile.channels.backdrop;
+    if (backdropShiftCfg.enabled && backdropShiftCfg.colorShift > 0.02) {
+      this.audioTempColor.copy(this.audioWarmColor).lerp(this.audioCoolColor, this.audioColorPhase);
+      const washStrength =
+        this.audioProfile.preset === 'luxuryBright'
+          ? 0.14
+          : this.audioProfile.preset === 'cinematicContrast'
+            ? 0.24
+            : 0.3;
+      const bgMix = Math.min(0.36, backdropShiftCfg.colorShift * washStrength * (0.65 + rms * 0.55) * blend);
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.lerp(this.audioTempColor, bgMix);
+      }
+      this.fog.color.lerp(this.audioTempColor, bgMix * 0.9);
+    }
+
+    // 4. All SpotLight fixtures (key, corner, fill, columns, top, rim, backdrop)
     for (const fixture of this.fixtures) {
-      const response = this.getAudioGroupResponse(fixture.group);
-      const responseScale = THREE.MathUtils.lerp(1, response, blend);
+      const id = fixture.group as AudioLightId;
+      const cfg = this.audioProfile.channels[id];
+      if (!cfg || !cfg.enabled) continue;
+
+      const sig = this.getAudioSignalById(id);
+      const phaseMul = this.getPhaseMultiplier(id, frame.phase);
+      const flashAdd = beatPulse * cfg.beatFlash * 0.7;
+      const rawScale = THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul + flashAdd;
+      const limitedScale = this.softLimit(rawScale, limiter);
+      const responseScale = THREE.MathUtils.lerp(1, limitedScale, blend);
 
       if (fixture.group === 'backdrop') {
         if (fixture.light.power > 0.002) {
@@ -1135,28 +1311,147 @@ export class LightingManager {
       } else if (fixture.light.intensity > 0.002) {
         fixture.light.intensity *= responseScale;
       }
-      fixture.light.visible = fixture.light.visible && responseScale > 0.05;
+      fixture.light.visible = fixture.light.visible && responseScale > 0.04;
 
-      if (fixture.beam.visible) {
-        fixture.beamMaterial.opacity *= responseScale;
+      // Dynamic Beam Angle
+      if (Math.abs(cfg.angleSpread) > 0.002) {
+        const baseAngle =
+          fixture.group === 'backdrop' ? this.targetBackdropAngle : fixture.specification.angle;
+        const targetAngle = THREE.MathUtils.clamp(
+          baseAngle + cfg.angleSpread * (sig * 0.9 + beatPulse * 0.25),
+          0.16,
+          Math.PI / 2.2
+        );
+        fixture.light.angle = THREE.MathUtils.lerp(fixture.light.angle, targetAngle, blend);
       }
+
+      // Dynamic Edge Softness (Penumbra)
+      if (Math.abs(cfg.penumbraShift) > 0.002) {
+        const basePenumbra =
+          fixture.group === 'backdrop'
+            ? this.targetBackdropPenumbra
+            : fixture.specification.penumbra;
+        const targetPenumbra = THREE.MathUtils.clamp(
+          basePenumbra + cfg.penumbraShift * sig,
+          0.08,
+          1
+        );
+        fixture.light.penumbra = THREE.MathUtils.lerp(fixture.light.penumbra, targetPenumbra, blend);
+      }
+
+      // Dynamic Shadow Blur Radius (VSM shader blur — zero shadow rebuild cost!)
+      if (fixture.light.castShadow) {
+        const baseRadius = 4.0;
+        const blurTarget = THREE.MathUtils.clamp(
+          baseRadius * (0.55 + cfg.blurGlow * (0.45 + sig * 0.65)),
+          1.2,
+          10.0
+        );
+        fixture.light.shadow.radius = THREE.MathUtils.lerp(
+          fixture.light.shadow.radius,
+          blurTarget,
+          blend
+        );
+
+        // Throttle FOV update only when angle visibly shifts
+        if (nowMs - this.audioLastShadowFovUpdate > 140) {
+          const desiredFov = THREE.MathUtils.radToDeg(fixture.light.angle * 2);
+          if (Math.abs(fixture.light.shadow.camera.fov - desiredFov) > 2.0) {
+            fixture.light.shadow.camera.fov = desiredFov;
+            fixture.light.shadow.camera.updateProjectionMatrix();
+            this.renderer.shadowMap.needsUpdate = true;
+            this.audioLastShadowFovUpdate = nowMs;
+          }
+        }
+      }
+
+      // Dynamic Color Shift (warm gold <-> cool ice-blue phrase wash)
+      if (cfg.colorShift > 0.005) {
+        if (fixture.group === 'rim') {
+          this.audioTempColor
+            .copy(this.audioAccentColor)
+            .lerp(
+              this.audioColorPhase > 0.5 ? this.audioCoolColor : this.audioWarmColor,
+              0.38
+            );
+        } else if (fixture.group === 'backdrop') {
+          this.audioTempColor
+            .copy(this.audioWarmColor)
+            .lerp(this.audioCoolColor, this.audioColorPhase);
+        } else {
+          this.audioTempColor
+            .copy(this.audioWarmColor)
+            .lerp(this.audioCoolColor, this.audioColorPhase * 0.65);
+        }
+        fixture.light.color.lerp(
+          this.audioTempColor,
+          Math.min(0.72, cfg.colorShift * (0.45 + sig * 0.55) * blend)
+        );
+      }
+
+      // Dynamic Aim Sweep
+      if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
+        const speed = frame.phase === 'drop' ? 1.65 : frame.phase === 'build' ? 1.2 : 0.72;
+        const amp = cfg.aimSweep * blend * (fixture.group === 'backdrop' ? 0.95 : 0.55);
+        fixture.target.position.x += Math.sin(elapsedSeconds * speed + fixture.phase) * amp;
+        fixture.target.position.y +=
+          Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.35;
+      }
+
+      // Keep Backdrop barn-door stand synchronized with dynamic angle & color
+      if (fixture.group === 'backdrop' && this.backdropModel) {
+        this.updateBackdropFixtureModel(fixture, this.backdropModel, fixture.light.visible);
+      }
+
+      // Dynamic Volumetric Beams & Glow/Flare/Halo Spread
+      const beamScaleBoost = 1 + atmosphere.beamBoost * (0.45 + sig * 0.95 + beatPulse * 0.35) * blend;
+      if (fixture.beam.visible) {
+        fixture.beamMaterial.color.copy(fixture.light.color);
+        fixture.beamMaterial.opacity = Math.min(
+          0.42,
+          fixture.beamMaterial.opacity * responseScale * beamScaleBoost
+        );
+        fixture.beam.scale.x *= 1 + (cfg.blurGlow - 0.5) * 0.14 * blend;
+      }
+
+      const glowBoost = (0.6 + cfg.blurGlow * (0.45 + sig * 0.55 + beatPulse * 0.25));
       if (fixture.sourceGlowMaterial && fixture.sourceGlow?.visible) {
-        fixture.sourceGlowMaterial.opacity *= responseScale;
+        fixture.sourceGlowMaterial.color.copy(fixture.light.color);
+        fixture.sourceGlowMaterial.opacity = Math.min(
+          0.45,
+          fixture.sourceGlowMaterial.opacity * responseScale * glowBoost
+        );
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.45 * blend;
+        fixture.sourceGlow.scale.multiplyScalar(s);
       }
       if (fixture.rimFlareMaterial && fixture.rimFlare?.visible) {
-        fixture.rimFlareMaterial.opacity *= responseScale;
+        fixture.rimFlareMaterial.color.copy(fixture.light.color);
+        fixture.rimFlareMaterial.opacity = Math.min(
+          0.5,
+          fixture.rimFlareMaterial.opacity * responseScale * glowBoost
+        );
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.55 * blend;
+        fixture.rimFlare.scale.x *= s;
+        fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
       }
       if (fixture.backdropHaloMaterial && fixture.backdropHalo?.visible) {
-        fixture.backdropHaloMaterial.opacity *= responseScale;
+        fixture.backdropHaloMaterial.color.copy(fixture.light.color);
+        fixture.backdropHaloMaterial.opacity = Math.min(
+          0.48,
+          fixture.backdropHaloMaterial.opacity * responseScale * glowBoost
+        );
+        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
+        fixture.backdropHalo.scale.multiplyScalar(s);
       }
     }
 
     if (this.dustMaterial && this.dustPoints?.visible) {
-      this.dustMaterial.opacity *= THREE.MathUtils.lerp(
+      const dustScale = THREE.MathUtils.lerp(
         1,
-        this.audioGroupResponses[0],
+        0.5 + this.getAudioSignalById('key') * 0.9 + atmosphere.beamBoost * 0.35,
         blend
       );
+      this.dustMaterial.opacity = Math.min(0.55, this.dustMaterial.opacity * dustScale);
     }
   }
 
@@ -1166,6 +1461,7 @@ export class LightingManager {
       this.targetAmbient,
       progress
     );
+    this.ambientLight.color.setHex(0xffffff);
     this.hemisphereLight.intensity = THREE.MathUtils.lerp(
       this.startHemisphere,
       this.targetHemisphere,
@@ -1176,6 +1472,7 @@ export class LightingManager {
       this.targetLantern,
       progress
     );
+    this.lanternPointLight.color.setHex(0xff9933);
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
       this.startExposure,
       this.targetExposure,
@@ -1216,6 +1513,11 @@ export class LightingManager {
           progress
         );
       } else {
+        fixture.light.angle = fixture.specification.angle;
+        fixture.light.penumbra = fixture.specification.penumbra;
+        if (fixture.light.castShadow) {
+          fixture.light.shadow.radius = 4;
+        }
         fixture.light.intensity = THREE.MathUtils.lerp(
           fixture.startIntensity,
           fixture.targetIntensity,

@@ -265,13 +265,10 @@ export default function App() {
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
 
   const manualSnapshotRef = useRef<{
-    level: LightLevel;
     vibe: LightingVibe;
     fadeDurationMs: number;
   } | null>(null);
-  const lastLevelJumpRef = useRef(0);
   const lastVibeJumpRef = useRef(0);
-  const highEnergySinceRef = useRef<number | null>(null);
   const lastBeatVibeRef = useRef(-1);
   const lastPhaseRef = useRef<AudioAnalysisFrame['phase']>('intro');
   const vibeCycleIndexRef = useRef(0);
@@ -287,25 +284,20 @@ export default function App() {
 
   useEffect(() => {
     if (autoJumpActive && !autoJumpActiveRef.current) {
-      // Save manual options before automatic beat mode starts updating them
+      // Save manual vibe and fade before automatic beat mode starts updating them
       manualSnapshotRef.current = {
-        level: studioStateRef.current.level,
         vibe: studioStateRef.current.vibe,
         fadeDurationMs: studioStateRef.current.fadeDurationMs,
       };
-      lastLevelJumpRef.current = 0;
       lastVibeJumpRef.current = 0;
-      highEnergySinceRef.current = null;
       lastBeatVibeRef.current = -1;
     } else if (!autoJumpActive && autoJumpActiveRef.current) {
-      // Restore manual level, vibe, and fade when disabling sync, pausing, or returning to Default
+      // Restore manual vibe and fade when disabling sync, pausing, or returning to Default
       const snapshot = manualSnapshotRef.current;
       manualSnapshotRef.current = null;
-      highEnergySinceRef.current = null;
       if (snapshot) {
         setStudioState((prev) => ({
           ...prev,
-          level: snapshot.level,
           vibe: snapshot.vibe,
           fadeDurationMs: snapshot.fadeDurationMs,
         }));
@@ -335,33 +327,11 @@ export default function App() {
     const smoothVibes: LightingVibe[] = ['warm', 'neutral', 'cool', 'sunset'];
     const dynamicVibes: LightingVibe[] = ['cool', 'warm', 'sunset', 'neutral'];
 
-    let nextLevel: LightLevel | null = null;
     let nextVibe: LightingVibe | null = null;
     let nextFadeMs: number | null = null;
 
     if (preset === 'cinematicContrast') {
-      // Êm dịu (Smooth / Soft Vibe)
-      if (analysis.energy >= 0.66) {
-        if (highEnergySinceRef.current === null) highEnergySinceRef.current = now;
-      } else {
-        highEnergySinceRef.current = null;
-      }
-
-      const sustainedHigh =
-        highEnergySinceRef.current !== null && now - highEnergySinceRef.current >= 2200;
-
-      if (now - lastLevelJumpRef.current >= 1500) {
-        const targetLevel: LightLevel = sustainedHigh
-          ? 'bright'
-          : analysis.energy < 0.36
-            ? 'dark'
-            : 'medium';
-        if (targetLevel !== current.level) {
-          nextLevel = targetLevel;
-          lastLevelJumpRef.current = now;
-        }
-      }
-
+      // Êm dịu (Smooth / Soft Vibe) — only shift vibe, never override overall level
       const phaseChanged = analysis.phase !== lastPhaseRef.current;
       const beatReady =
         analysis.beatCount > 0 &&
@@ -378,22 +348,7 @@ export default function App() {
         }
       }
     } else {
-      // Linh hoạt (Dynamic / Flexible Vibe)
-      if (now - lastLevelJumpRef.current >= 850) {
-        const isDropBurst =
-          analysis.phase === 'drop' || analysis.bass > 0.56 || analysis.beatStrength > 0.62;
-        const isRestOrBuild = analysis.energy < 0.38 || analysis.phase === 'intro';
-        const targetLevel: LightLevel = isDropBurst
-          ? 'bright'
-          : isRestOrBuild
-            ? 'dark'
-            : 'medium';
-        if (targetLevel !== current.level) {
-          nextLevel = targetLevel;
-          lastLevelJumpRef.current = now;
-        }
-      }
-
+      // Linh hoạt (Dynamic / Flexible Vibe) — only shift vibe, never override overall level
       const strongBarBeat =
         analysis.beatCount > 0 &&
         analysis.beatCount !== lastBeatVibeRef.current &&
@@ -413,11 +368,10 @@ export default function App() {
 
     lastPhaseRef.current = analysis.phase;
 
-    if (nextLevel !== null || nextVibe !== null) {
+    if (nextVibe !== null) {
       setStudioState((prev) => ({
         ...prev,
-        ...(nextLevel !== null ? { level: nextLevel } : {}),
-        ...(nextVibe !== null ? { vibe: nextVibe } : {}),
+        vibe: nextVibe,
         ...(nextFadeMs !== null ? { fadeDurationMs: nextFadeMs } : {}),
       }));
     }

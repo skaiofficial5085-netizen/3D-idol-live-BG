@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Aperture,
   Camera,
   Contrast,
+  Download,
   Flame,
   Focus,
   Lamp,
@@ -12,6 +13,7 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   SunDim,
@@ -150,6 +152,8 @@ const BACKDROP_GELS = [
 
 const ZOOM_PRESETS = [50, 75, 100, 125, 150];
 
+const EXPORT_HTML_PIN = '0001';
+
 export const LightingConsole: React.FC<LightingConsoleProps> = ({
   visible,
   state,
@@ -165,7 +169,75 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   onAudioPlaybackChange,
   onRequestClose,
 }) => {
+  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [pinValue, setPinValue] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [exportingHtml, setExportingHtml] = useState(false);
+  const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const pinInputRef = useRef<HTMLInputElement>(null);
+
   if (!visible) return null;
+
+  const triggerHtmlDownload = (htmlContent: string) => {
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '3d-greek-studio-standalone.html';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleOpenPinDialog = () => {
+    setPinDialogOpen(true);
+    setPinError(null);
+    setExportSuccess(null);
+    setPinValue('');
+    window.setTimeout(() => pinInputRef.current?.focus(), 20);
+  };
+
+  const handleConfirmPinExport = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (pinValue.trim() !== EXPORT_HTML_PIN) {
+      setPinError('Mã PIN không đúng. Vui lòng nhập lại.');
+      pinInputRef.current?.focus();
+      pinInputRef.current?.select();
+      return;
+    }
+
+    setPinError(null);
+    setExportingHtml(true);
+    try {
+      let htmlText = '';
+      if (window.location.protocol === 'file:') {
+        const clonedRoot = document.documentElement.cloneNode(true) as HTMLElement;
+        const appRoot = clonedRoot.querySelector('#root');
+        if (appRoot) appRoot.innerHTML = '';
+        htmlText = `<!doctype html>\n${clonedRoot.outerHTML}`;
+      } else {
+        const response = await fetch('/studio-standalone.html', { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const payload = await response.text();
+        if (!payload.includes('<div id="root">')) {
+          throw new Error('Invalid standalone bundle');
+        }
+        htmlText = payload;
+      }
+
+      triggerHtmlDownload(htmlText);
+      setPinDialogOpen(false);
+      setPinValue('');
+      setExportSuccess('Đã tải gọn 1 file HTML vận hành toàn bộ dự án.');
+    } catch {
+      setPinError('Không thể đóng gói file HTML lúc này. Hãy thử lại.');
+    } finally {
+      setExportingHtml(false);
+    }
+  };
 
   const autoJumpActive =
     state.audioSyncOn &&
@@ -287,16 +359,18 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Tông Màu & Cường Độ
             </h3>
-            {autoJumpActive && (
-              <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
-                Tự nhảy theo nhạc
-              </span>
-            )}
           </div>
 
           <div className="rounded-2xl border border-slate-900/8 bg-white/75 p-2.5 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
-            <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Tông ánh sáng
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Tông ánh sáng
+              </span>
+              {autoJumpActive && (
+                <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                  Tự nhảy theo nhạc
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {VIBE_OPTIONS.map((v) => {
@@ -665,6 +739,93 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                 />
               </label>
             </div>
+          </div>
+        </section>
+
+        {/* 5. PIN-Protected Standalone HTML Source Export (Very Bottom) */}
+        <section
+          aria-label="Xuất mã nguồn HTML"
+          className="border-t border-slate-900/10 pt-3.5 dark:border-white/10"
+        >
+          <div className="rounded-2xl border border-slate-900/10 bg-white/75 p-3 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
+            {!pinDialogOpen ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleOpenPinDialog}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-900/12 bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm transition-all hover:bg-slate-800 active:scale-[0.99] dark:border-amber-400/30 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="h-4 w-4 shrink-0" />
+                    <span>Xuất mã nguồn HTML</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide dark:bg-slate-950/15">
+                    <LockKeyhole className="h-3 w-3" />
+                    PIN
+                  </span>
+                </button>
+                <p className="px-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  Đóng gói và tải gọn toàn bộ dự án thành 1 file HTML chạy độc lập.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleConfirmPinExport} className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <ShieldCheck className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    <span>Xác thực mã PIN</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinDialogOpen(false);
+                      setPinValue('');
+                      setPinError(null);
+                    }}
+                    className="cursor-pointer text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  >
+                    Hủy
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={pinInputRef}
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={8}
+                    value={pinValue}
+                    onChange={(event) => {
+                      setPinValue(event.target.value);
+                      if (pinError) setPinError(null);
+                    }}
+                    placeholder="Nhập mã PIN..."
+                    aria-label="Mã PIN xuất mã nguồn HTML"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-900/15 bg-white px-3 py-2 font-mono text-xs tracking-widest text-slate-900 outline-none transition-colors focus:border-amber-500 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={exportingHtml}
+                    className="shrink-0 cursor-pointer rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-all hover:bg-amber-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {exportingHtml ? 'Đang xuất...' : 'Tải HTML'}
+                  </button>
+                </div>
+
+                {pinError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {pinError}
+                  </p>
+                )}
+              </form>
+            )}
+
+            {exportSuccess && !pinDialogOpen && (
+              <p className="mt-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                {exportSuccess}
+              </p>
+            )}
           </div>
         </section>
       </div>

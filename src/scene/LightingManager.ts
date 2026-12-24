@@ -302,7 +302,6 @@ export class LightingManager {
   private readonly audioCoolColor = new THREE.Color(0x9ec6f2);
   private readonly audioAccentColor = new THREE.Color(0xfff4e0);
   private readonly audioTempColor = new THREE.Color();
-  private readonly audioDarkWashColor = new THREE.Color();
   private readonly coneForward = new THREE.Vector3(0, 0, 1);
   private readonly coneDirection = new THREE.Vector3();
   private readonly sharedScatteringConeGeo: THREE.ConeGeometry;
@@ -1105,11 +1104,12 @@ export class LightingManager {
   private beginAudioBeatAim(beatCount: number, bpm: number | null, nowMs: number) {
     const cornerFixture = this.fixtures.find((fixture) => fixture.group === 'corner');
     if (!cornerFixture || !this.leftCornerEnabled) return;
+    if (beatCount % 4 !== 1) return;
 
-    const beatPhase = beatCount % 4;
-    const offsetX = beatPhase === 1 ? 0.34 : beatPhase === 3 ? -0.34 : 0;
-    const offsetY = beatPhase === 0 ? 0.12 : beatPhase === 2 ? -0.1 : 0;
-    const offsetZ = beatPhase === 1 ? -0.12 : beatPhase === 3 ? 0.12 : 0;
+    const phraseIndex = Math.floor(beatCount / 4) % 4;
+    const offsetX = phraseIndex === 1 ? 0.16 : phraseIndex === 3 ? -0.16 : 0;
+    const offsetY = phraseIndex === 0 ? 0.06 : phraseIndex === 2 ? -0.05 : 0;
+    const offsetZ = phraseIndex === 1 ? -0.06 : phraseIndex === 3 ? 0.06 : 0;
     this.audioAimStart.copy(cornerFixture.target.position);
     this.audioAimTarget.set(
       cornerFixture.baseTarget.x + offsetX,
@@ -1119,8 +1119,8 @@ export class LightingManager {
     this.audioAimStartTime = nowMs;
     this.audioAimDurationMs =
       bpm !== null && bpm > 0
-        ? THREE.MathUtils.clamp((60000 / bpm) * 0.75, 180, 1400)
-        : 650;
+        ? THREE.MathUtils.clamp((60000 / bpm) * 3.4, 1800, 2800)
+        : 2200;
     this.audioAimHasTarget = true;
     this.audioAimReturning = false;
   }
@@ -1312,21 +1312,21 @@ export class LightingManager {
 
     switch (phase) {
       case 'intro':
-        if (id === 'lantern') return 1.25;
-        if (id === 'rim') return 1.08;
-        if (id === 'corner') return 0.62;
-        if (id === 'backdrop') return 0.48;
-        if (id === 'ambient' || id === 'fill') return 0.35;
-        return 0.52;
+        if (id === 'lantern') return 1.18;
+        if (id === 'rim') return 1.04;
+        if (id === 'corner') return 0.78;
+        if (id === 'backdrop') return 0.72;
+        if (id === 'ambient' || id === 'fill') return 0.62;
+        return 0.8;
       case 'build':
-        if (id === 'corner' || id === 'backdrop') return 1.08;
-        if (id === 'ambient' || id === 'fill') return 0.68;
-        return 0.85;
+        if (id === 'corner' || id === 'backdrop') return 1.06;
+        if (id === 'ambient' || id === 'fill') return 0.84;
+        return 0.94;
       case 'groove':
         return 1.0;
       case 'drop':
-        if (id === 'key' || id === 'rim' || id === 'backdrop' || id === 'columns') return 1.18;
-        return 1.08;
+        if (id === 'key' || id === 'rim' || id === 'backdrop' || id === 'columns') return 1.14;
+        return 1.04;
     }
   }
 
@@ -1405,7 +1405,7 @@ export class LightingManager {
     const mid = THREE.MathUtils.clamp(frame.mid * this.audioSensitivity * 1.8, 0, 1);
     const beatPulse = this.audioBeatPulse;
 
-    // 1. Ambient & Hemisphere channel
+    // 1. Ambient & Hemisphere channel (neutral color & restrained depth)
     const ambientCfg = this.audioProfile.channels.ambient;
     if (this.ambientEnabled && ambientCfg.enabled) {
       const sig = this.getAudioSignalById('ambient');
@@ -1420,12 +1420,6 @@ export class LightingManager {
         this.ambientLight.intensity = Math.min(this.ambientLight.intensity, 0.045);
         this.hemisphereLight.intensity = Math.min(this.hemisphereLight.intensity, 0.045);
       }
-
-      if (ambientCfg.colorShift > 0.005) {
-        const shiftAmount = Math.min(0.45, ambientCfg.colorShift * sig * blend);
-        this.audioTempColor.copy(this.audioCoolColor).lerp(this.audioWarmColor, mid);
-        this.ambientLight.color.lerp(this.audioTempColor, shiftAmount);
-      }
     }
 
     // 2. Lantern PointLight channel
@@ -1433,65 +1427,38 @@ export class LightingManager {
     if (lanternCfg.enabled && this.lanternPointLight.intensity > 0.001) {
       const sig = this.getAudioSignalById('lantern');
       const phaseMul = this.getPhaseMultiplier('lantern', frame.phase);
-      const organicFlicker = 1 + Math.sin(elapsedSeconds * 11.5) * 0.08;
+      const organicFlicker = 1 + Math.sin(elapsedSeconds * 7.5) * 0.05;
       const rawScale =
         THREE.MathUtils.lerp(lanternCfg.minLevel, lanternCfg.maxLevel, sig) *
           phaseMul *
           organicFlicker +
-        beatPulse * lanternCfg.beatFlash * 0.6;
-      const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter * 1.2), blend);
+        beatPulse * lanternCfg.beatFlash * 0.5;
+      const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter * 1.18), blend);
       this.lanternPointLight.intensity *= limitedScale;
       if (lanternCfg.colorShift > 0.005) {
         this.lanternPointLight.color.lerp(
           this.audioWarmColor,
-          Math.min(0.55, lanternCfg.colorShift * sig * blend)
+          Math.min(0.45, lanternCfg.colorShift * sig * blend)
         );
       }
     }
 
-    // 3. Global Exposure, Fog Boost & Subtle Backdrop Tone Wash
+    // 3. Global Exposure & Subtle Atmospheric Depth (Background stays pure cinematic slate/dark/bright)
     const exposureFactor =
-      this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.38 : 0.62;
+      this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.36 : 0.58;
     const exposureCeiling =
-      this.level === 'dark' ? 0.78 : this.level === 'bright' ? 1.06 : 1.04;
+      this.level === 'dark' ? 0.78 : this.level === 'bright' ? 1.05 : 1.02;
     const exposureBoost =
-      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.45) *
+      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.4) *
       blend *
       exposureFactor;
     this.renderer.toneMappingExposure = this.softLimit(
       this.renderer.toneMappingExposure + exposureBoost,
       exposureCeiling
     );
-    this.fog.density += (mid * 0.0024 * atmosphere.fogBoost + rms * 0.0012 * atmosphere.fogBoost) * blend;
+    this.fog.density += (mid * 0.0009 * atmosphere.fogBoost + rms * 0.0005 * atmosphere.fogBoost) * blend;
 
     const isDefaultMode = this.audioProfile.preset === 'luxuryBright';
-    const backdropShiftCfg = this.audioProfile.channels.backdrop;
-    if (!isDefaultMode && backdropShiftCfg.enabled && backdropShiftCfg.colorShift > 0.02) {
-      this.audioTempColor.copy(this.audioWarmColor).lerp(this.audioCoolColor, this.audioColorPhase);
-      if (this.level === 'dark') {
-        this.audioDarkWashColor.copy(this.audioTempColor).multiplyScalar(0.14);
-        const darkMix = Math.min(0.2, backdropShiftCfg.colorShift * 0.16 * (0.6 + rms * 0.4) * blend);
-        if (this.scene.background instanceof THREE.Color) {
-          this.scene.background.lerp(this.audioDarkWashColor, darkMix);
-        }
-        this.fog.color.lerp(this.audioDarkWashColor, darkMix * 0.9);
-      } else if (this.level === 'medium') {
-        this.audioDarkWashColor.copy(this.audioTempColor).multiplyScalar(0.46);
-        const washStrength = this.audioProfile.preset === 'cinematicContrast' ? 0.14 : 0.2;
-        const medMix = Math.min(0.24, backdropShiftCfg.colorShift * washStrength * (0.6 + rms * 0.45) * blend);
-        if (this.scene.background instanceof THREE.Color) {
-          this.scene.background.lerp(this.audioDarkWashColor, medMix);
-        }
-        this.fog.color.lerp(this.audioDarkWashColor, medMix * 0.9);
-      } else {
-        const washStrength = this.audioProfile.preset === 'cinematicContrast' ? 0.14 : 0.22;
-        const bgMix = Math.min(0.26, backdropShiftCfg.colorShift * washStrength * (0.65 + rms * 0.5) * blend);
-        if (this.scene.background instanceof THREE.Color) {
-          this.scene.background.lerp(this.audioTempColor, bgMix);
-        }
-        this.fog.color.lerp(this.audioTempColor, bgMix * 0.9);
-      }
-    }
 
     // 4. All SpotLight fixtures (key, corner, fill, columns, top, rim, backdrop)
     for (const fixture of this.fixtures) {
@@ -1567,44 +1534,40 @@ export class LightingManager {
         }
       }
 
-      // Dynamic Color Shift (disabled in Mặc định mode to keep manual vibe untouched)
-      if (!isDefaultMode && cfg.colorShift > 0.005) {
+      // Dynamic Color Shift (isolated strictly to Rim & Backdrop to preserve studio contrast)
+      if (!isDefaultMode && cfg.colorShift > 0.005 && (fixture.group === 'rim' || fixture.group === 'backdrop')) {
         if (fixture.group === 'rim') {
           this.audioTempColor
             .copy(this.audioAccentColor)
             .lerp(
               this.audioColorPhase > 0.5 ? this.audioCoolColor : this.audioWarmColor,
-              0.38
+              0.42
             );
-        } else if (fixture.group === 'backdrop') {
-          this.audioTempColor
-            .copy(this.audioWarmColor)
-            .lerp(this.audioCoolColor, this.audioColorPhase);
         } else {
           this.audioTempColor
             .copy(this.audioWarmColor)
-            .lerp(this.audioCoolColor, this.audioColorPhase * 0.65);
+            .lerp(this.audioCoolColor, this.audioColorPhase);
         }
         fixture.light.color.lerp(
           this.audioTempColor,
-          Math.min(0.72, cfg.colorShift * (0.45 + sig * 0.55) * blend)
+          Math.min(0.68, cfg.colorShift * (0.45 + sig * 0.55) * blend)
         );
       }
 
-      // Dynamic Aim Sweep (Ease-In-Out slow glide in Êm dịu, decisive sweep in Linh hoạt)
+      // Glacial Cinema Drift (very slow gentle drift, keeping shadows & composition steady)
       if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
         const speed =
           this.audioProfile.preset === 'cinematicContrast'
-            ? 0.34
+            ? 0.12
             : this.audioProfile.preset === 'stageGroove'
               ? frame.phase === 'drop'
-                ? 1.75
-                : 1.25
-              : 0.6;
-        const amp = cfg.aimSweep * blend * (fixture.group === 'backdrop' ? 0.95 : 0.55);
+                ? 0.26
+                : 0.22
+              : 0.1;
+        const amp = cfg.aimSweep * blend * (fixture.group === 'backdrop' ? 0.42 : 0.24);
         fixture.target.position.x += Math.sin(elapsedSeconds * speed + fixture.phase) * amp;
         fixture.target.position.y +=
-          Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.35;
+          Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.3;
       }
 
       // Keep Backdrop barn-door stand synchronized with dynamic angle & color

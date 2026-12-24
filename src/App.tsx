@@ -266,13 +266,16 @@ export default function App() {
 
   const manualSnapshotRef = useRef<{
     vibe: LightingVibe;
-    fadeDurationMs: number;
+    level: LightLevel;
   } | null>(null);
   const lastVibeJumpRef = useRef(0);
+  const lastLevelJumpRef = useRef(0);
+  const dropLevelActiveRef = useRef(false);
   const lastBeatVibeRef = useRef(-1);
   const lastPhaseRef = useRef<AudioAnalysisFrame['phase']>('intro');
   const vibeCycleIndexRef = useRef(0);
   const autoJumpActiveRef = useRef(false);
+  const lastPresetRef = useRef(studioState.audioProfile.preset);
   const studioStateRef = useRef(studioState);
   studioStateRef.current = studioState;
 
@@ -283,28 +286,46 @@ export default function App() {
       studioState.audioProfile.preset === 'stageGroove');
 
   useEffect(() => {
+    const presetChanged = studioState.audioProfile.preset !== lastPresetRef.current;
     if (autoJumpActive && !autoJumpActiveRef.current) {
-      // Save manual vibe and fade before automatic beat mode starts updating them
+      // Save manual vibe & level before automatic beat mode starts updating them
+      // Note: NEVER override the user's fadeDurationMs (ms delay setting)
       manualSnapshotRef.current = {
         vibe: studioStateRef.current.vibe,
-        fadeDurationMs: studioStateRef.current.fadeDurationMs,
+        level: studioStateRef.current.level,
       };
       lastVibeJumpRef.current = 0;
+      lastLevelJumpRef.current = 0;
       lastBeatVibeRef.current = -1;
+      dropLevelActiveRef.current = false;
     } else if (!autoJumpActive && autoJumpActiveRef.current) {
-      // Restore manual vibe and fade when disabling sync, pausing, or returning to Default
+      // Restore manual vibe & level when disabling sync, pausing, or returning to Default
       const snapshot = manualSnapshotRef.current;
       manualSnapshotRef.current = null;
+      dropLevelActiveRef.current = false;
       if (snapshot) {
         setStudioState((prev) => ({
           ...prev,
           vibe: snapshot.vibe,
-          fadeDurationMs: snapshot.fadeDurationMs,
+          level: snapshot.level,
         }));
       }
+    } else if (
+      autoJumpActive &&
+      presetChanged &&
+      studioState.audioProfile.preset !== 'stageGroove' &&
+      dropLevelActiveRef.current
+    ) {
+      // Leaving Linh hoạt while in Drop must restore the user's manual level immediately
+      dropLevelActiveRef.current = false;
+      const savedLevel = manualSnapshotRef.current?.level;
+      if (savedLevel) {
+        setStudioState((prev) => ({ ...prev, level: savedLevel }));
+      }
     }
+    lastPresetRef.current = studioState.audioProfile.preset;
     autoJumpActiveRef.current = autoJumpActive;
-  }, [autoJumpActive]);
+  }, [autoJumpActive, studioState.audioProfile.preset]);
 
   const handleAudioPlaybackChange = useCallback((playing: boolean) => {
     setAudioPlaying(playing);
@@ -328,51 +349,74 @@ export default function App() {
     const dynamicVibes: LightingVibe[] = ['cool', 'warm', 'sunset', 'neutral'];
 
     let nextVibe: LightingVibe | null = null;
-    let nextFadeMs: number | null = null;
+    let nextLevel: LightLevel | null = null;
 
     if (preset === 'cinematicContrast') {
-      // Êm dịu (Smooth / Soft Vibe) — only shift vibe, never override overall level
+      // Êm dịu — slow vibe shift (>= 4000ms cooldown), never changes Cường độ tổng
       const phaseChanged = analysis.phase !== lastPhaseRef.current;
       const beatReady =
         analysis.beatCount > 0 &&
         analysis.beatCount !== lastBeatVibeRef.current &&
-        analysis.beatCount % 6 === 0;
-      if (now - lastVibeJumpRef.current >= 2800 && (phaseChanged || beatReady)) {
+        analysis.beatCount % 8 === 0;
+      if (now - lastVibeJumpRef.current >= 4000 && (phaseChanged || beatReady)) {
         vibeCycleIndexRef.current = (vibeCycleIndexRef.current + 1) % smoothVibes.length;
         const targetVibe = smoothVibes[vibeCycleIndexRef.current];
         if (targetVibe !== current.vibe) {
           nextVibe = targetVibe;
-          nextFadeMs = 1400;
           lastVibeJumpRef.current = now;
           lastBeatVibeRef.current = analysis.beatCount;
         }
       }
     } else {
-      // Linh hoạt (Dynamic / Flexible Vibe) — only shift vibe, never override overall level
+      // Linh hoạt — vibe shift on strong bar beats (>= 1800ms cooldown)
       const strongBarBeat =
         analysis.beatCount > 0 &&
         analysis.beatCount !== lastBeatVibeRef.current &&
-        (analysis.beatCount % 4 === 0 ||
-          (analysis.phase === 'drop' && analysis.beatCount % 2 === 0));
-      if (now - lastVibeJumpRef.current >= 1500 && strongBarBeat) {
+        analysis.beatCount % 4 === 0;
+      if (now - lastVibeJumpRef.current >= 1800 && strongBarBeat) {
         vibeCycleIndexRef.current = (vibeCycleIndexRef.current + 1) % dynamicVibes.length;
         const targetVibe = dynamicVibes[vibeCycleIndexRef.current];
         if (targetVibe !== current.vibe) {
           nextVibe = targetVibe;
-          nextFadeMs = 320;
           lastVibeJumpRef.current = now;
           lastBeatVibeRef.current = analysis.beatCount;
+        }
+      }
+
+      // Drop-ONLY Cường độ tổng auto-jump: jump to 'bright' on Drop, restore manual level after Drop
+      const isDropNow = analysis.phase === 'drop' || analysis.energy >= 0.72;
+      const isCalmAgain = analysis.phase !== 'drop' && analysis.energy < 0.62;
+
+      if (isDropNow && !dropLevelActiveRef.current && now - lastLevelJumpRef.current >= 800) {
+        if (manualSnapshotRef.current) {
+          manualSnapshotRef.current.level = current.level;
+        }
+        dropLevelActiveRef.current = true;
+        lastLevelJumpRef.current = now;
+        if (current.level !== 'bright') {
+          nextLevel = 'bright';
+        }
+      } else if (
+        isCalmAgain &&
+        dropLevelActiveRef.current &&
+        now - lastLevelJumpRef.current >= 900
+      ) {
+        dropLevelActiveRef.current = false;
+        lastLevelJumpRef.current = now;
+        const savedLevel = manualSnapshotRef.current?.level;
+        if (savedLevel && savedLevel !== current.level) {
+          nextLevel = savedLevel;
         }
       }
     }
 
     lastPhaseRef.current = analysis.phase;
 
-    if (nextVibe !== null) {
+    if (nextVibe !== null || nextLevel !== null) {
       setStudioState((prev) => ({
         ...prev,
-        vibe: nextVibe,
-        ...(nextFadeMs !== null ? { fadeDurationMs: nextFadeMs } : {}),
+        ...(nextVibe !== null ? { vibe: nextVibe } : {}),
+        ...(nextLevel !== null ? { level: nextLevel } : {}),
       }));
     }
   }, []);

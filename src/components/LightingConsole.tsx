@@ -244,6 +244,10 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
     audioPlaying &&
     (state.audioProfile.preset === 'cinematicContrast' ||
       state.audioProfile.preset === 'stageGroove');
+  const dropLevelAutoActive =
+    state.audioSyncOn &&
+    audioPlaying &&
+    state.audioProfile.preset === 'stageGroove';
 
   const toggleLight = (key: keyof LuxuryStudioState) => {
     onChange((prev) => {
@@ -395,8 +399,15 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
           </div>
 
           <div className="rounded-2xl border border-slate-900/8 bg-white/75 p-2.5 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
-            <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Cường độ tổng
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Cường độ tổng
+              </span>
+              {dropLevelAutoActive && (
+                <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                  Tự nhảy khi Drop
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {LEVEL_OPTIONS.map((l) => {

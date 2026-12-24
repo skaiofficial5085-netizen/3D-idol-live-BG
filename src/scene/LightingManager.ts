@@ -18,7 +18,97 @@ import {
 } from './proceduralTextures';
 
 type FixtureGroup = 'key' | 'corner' | 'fill' | 'columns' | 'top' | 'rim' | 'backdrop';
+type CueFixtureKey = 'KEY' | 'FILL' | 'TOP' | 'RIM_L' | 'RIM_R' | 'BACKDROP';
 type VectorTuple = [number, number, number];
+
+interface CuePreset {
+  name: string;
+  active: readonly CueFixtureKey[];
+}
+
+interface CueFixtureState {
+  currentInt: number;
+  targetInt: number;
+  attack: number;
+  release: number;
+  isActive: boolean;
+  fadeFrom: number;
+  fadeStartTime: number;
+  fadeDurationMs: number;
+}
+
+const CUE_FIXTURE_KEYS: readonly CueFixtureKey[] = [
+  'KEY',
+  'FILL',
+  'TOP',
+  'RIM_L',
+  'RIM_R',
+  'BACKDROP',
+];
+
+const FIXTURE_ID_TO_CUE_KEY: Partial<Record<string, CueFixtureKey>> = {
+  'cross-key': 'KEY',
+  'cross-fill': 'FILL',
+  'top-soft': 'TOP',
+  'back-rim-left': 'RIM_L',
+  'back-rim-right': 'RIM_R',
+  'backdrop-wash': 'BACKDROP',
+};
+
+const CUE_PRESETS = {
+  solo: [
+    { name: 'solo-key', active: ['KEY'] },
+    { name: 'solo-top', active: ['TOP'] },
+    { name: 'solo-rim-l', active: ['RIM_L'] },
+  ] as readonly CuePreset[],
+  pairTrio: [
+    { name: 'cue-a-key-rim-r', active: ['KEY', 'RIM_R'] },
+    { name: 'cue-b-dual-rim', active: ['RIM_L', 'RIM_R'] },
+    { name: 'cue-c-key-backdrop', active: ['KEY', 'BACKDROP'] },
+    { name: 'cue-d-top-rim-l-backdrop', active: ['TOP', 'RIM_L', 'BACKDROP'] },
+  ] as readonly CuePreset[],
+  smoothSequence: [
+    { name: 'smooth-dual-rim', active: ['RIM_L', 'RIM_R'] },
+    { name: 'smooth-key-backdrop', active: ['KEY', 'BACKDROP'] },
+    { name: 'smooth-top-rim-l-backdrop', active: ['TOP', 'RIM_L', 'BACKDROP'] },
+    { name: 'smooth-solo-key', active: ['KEY'] },
+    { name: 'smooth-solo-rim-l', active: ['RIM_L'] },
+    { name: 'smooth-key-rim-r', active: ['KEY', 'RIM_R'] },
+  ] as readonly CuePreset[],
+  dynamicLow: [
+    { name: 'low-dual-rim', active: ['RIM_L', 'RIM_R'] },
+    { name: 'low-key-rim-r', active: ['KEY', 'RIM_R'] },
+    { name: 'low-rim-l-key', active: ['RIM_L', 'KEY'] },
+    { name: 'low-solo-rim-l', active: ['RIM_L'] },
+  ] as readonly CuePreset[],
+  chase: [
+    { name: 'chase-key-rim-r', active: ['KEY', 'RIM_R'] },
+    { name: 'chase-top-backdrop', active: ['TOP', 'BACKDROP'] },
+    { name: 'chase-fill-rim-l', active: ['FILL', 'RIM_L'] },
+    { name: 'chase-rims-backdrop', active: ['RIM_L', 'RIM_R', 'BACKDROP'] },
+  ] as readonly CuePreset[],
+  fullStage: {
+    name: 'full-stage',
+    active: ['KEY', 'FILL', 'TOP', 'RIM_L', 'RIM_R', 'BACKDROP'],
+  } as CuePreset,
+};
+
+function cubicEaseInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+}
+
+function createInitialCueState(): CueFixtureState {
+  return {
+    currentInt: 1,
+    targetInt: 1,
+    attack: 0.12,
+    release: 0.05,
+    isActive: true,
+    fadeFrom: 1,
+    fadeStartTime: 0,
+    fadeDurationMs: 0,
+  };
+}
 
 interface FixtureSpec {
   id: string;
@@ -287,6 +377,22 @@ export class LightingManager {
   private readonly dustPhases = new Float32Array(28);
   private readonly audioGroupTargets = new Float32Array(7);
   private readonly audioGroupResponses = new Float32Array(9).fill(1);
+  private readonly cueStates: Record<CueFixtureKey, CueFixtureState> = {
+    KEY: createInitialCueState(),
+    FILL: createInitialCueState(),
+    TOP: createInitialCueState(),
+    RIM_L: createInitialCueState(),
+    RIM_R: createInitialCueState(),
+    BACKDROP: createInitialCueState(),
+  };
+  private readonly cueSignalLevels: Record<CueFixtureKey, number> = {
+    KEY: 1,
+    FILL: 1,
+    TOP: 1,
+    RIM_L: 1,
+    RIM_R: 1,
+    BACKDROP: 1,
+  };
   private readonly audioChannelLevels: Record<AudioLightId, number> = {
     ambient: 0,
     key: 0,
@@ -309,6 +415,13 @@ export class LightingManager {
   private audioProfile: AudioSyncProfile = createDefaultAudioProfile('luxuryBright');
   private audioLastElapsed = 0;
   private audioLastShadowFovUpdate = 0;
+  private smoothVol = 0;
+  private lastCueSwitchMs = 0;
+  private lastCueBeatCount = -1;
+  private cueSequenceIndex = 0;
+  private activeCuePresetName = 'default-base';
+  private lastCuePresetId = 'luxuryBright';
+  private lastDynamicTier: 'low' | 'chase' | 'drop' = 'low';
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private dustPositions: Float32Array | null = null;
   private dustMaterial: THREE.PointsMaterial | null = null;
@@ -793,10 +906,11 @@ export class LightingManager {
     model.doors[3].rotation.y = -doorOpen;
 
     const powerRatio = THREE.MathUtils.clamp(fixture.light.power / 1200, 0, 1);
+    const activeGlow = lightActive && fixture.light.power > 0.05;
     model.lensMaterial.emissive.copy(fixture.light.color);
-    model.lensMaterial.emissiveIntensity = lightActive ? 0.25 + powerRatio * 1.25 : 0.03;
+    model.lensMaterial.emissiveIntensity = activeGlow ? 0.25 + powerRatio * 1.25 : 0;
     model.glowMaterial.color.copy(fixture.light.color);
-    model.glowMaterial.opacity = lightActive ? 0.08 + powerRatio * 0.2 : 0;
+    model.glowMaterial.opacity = activeGlow ? 0.08 + powerRatio * 0.2 : 0;
   }
 
   public applyState(state: LuxuryStudioState) {
@@ -1021,6 +1135,10 @@ export class LightingManager {
         this.audioAimHasTarget = false;
         this.audioAimReturning = false;
         this.lastAudioBeatCount = frame?.beatCount ?? 0;
+        this.lastCueBeatCount = -1;
+        this.lastCueSwitchMs = 0;
+        this.cueSequenceIndex = 0;
+        this.activeCuePresetName = '';
       } else {
         this.beginAudioAimReturn(nowMs, this.audioBlendDurationMs);
       }
@@ -1074,17 +1192,15 @@ export class LightingManager {
     );
   }
 
-  private getAudioFadeDuration(bpm: number | null, fallback: number) {
-    if (bpm === null || !Number.isFinite(bpm)) {
-      return THREE.MathUtils.clamp(fallback, 180, 2200);
-    }
-    if (bpm < 90) {
-      return THREE.MathUtils.mapLinear(THREE.MathUtils.clamp(bpm, 40, 90), 40, 90, 2200, 1200);
-    }
-    if (bpm < 115) {
-      return THREE.MathUtils.mapLinear(bpm, 90, 115, 1200, 500);
-    }
-    return THREE.MathUtils.mapLinear(THREE.MathUtils.clamp(bpm, 115, 200), 115, 200, 500, 180);
+  private getAudioFadeDuration(bpm: number | null, userFadeMs: number) {
+    // Always respect the user's ms delay setting (fadeDurationMs: 100-5000ms)
+    const safeUserMs = THREE.MathUtils.clamp(userFadeMs, 100, 5000);
+    const bpmFactor =
+      bpm !== null && Number.isFinite(bpm) && bpm > 0
+        ? THREE.MathUtils.clamp(120 / bpm, 0.72, 1.35)
+        : 1;
+    // Scale to musical pulse window so 100ms is snappy strobe, 1500ms is balanced 1-beat punch, 5000ms is slow swell
+    return THREE.MathUtils.clamp(safeUserMs * 0.32 * bpmFactor, 100, 2600);
   }
 
   private beginAudioAimReturn(nowMs: number, durationMs: number) {
@@ -1153,11 +1269,20 @@ export class LightingManager {
     this.audioLastElapsed = elapsedSeconds;
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
     this.updateAudioGroupResponses(deltaSeconds);
+    this.updateCueEngine(nowMs, deltaSeconds);
     this.applyAudioOverlay(elapsedSeconds, nowMs);
     this.syncScatteringCones(elapsedSeconds);
     if (!this.audioActive && this.audioBlend <= 0.002) {
       this.audioFrame = null;
+      this.smoothVol = 0;
       for (const id of AUDIO_LIGHT_IDS) this.audioChannelLevels[id] = 0;
+      for (const key of CUE_FIXTURE_KEYS) {
+        const st = this.cueStates[key];
+        st.targetInt = 1;
+        st.currentInt = 1;
+        st.isActive = true;
+        st.fadeDurationMs = 0;
+      }
     }
     if (rawProgress >= 1) {
       this.transitionActive = false;
@@ -1183,9 +1308,14 @@ export class LightingManager {
     if (this.audioBlend <= 0.002 || !this.audioFrame) {
       return beamFactor * 0.25;
     }
-    const sig = (this.getAudioSignalById('rim') + this.getAudioSignalById('key')) * 0.5;
+    const rimPeak = Math.max(
+      this.cueSignalLevels.RIM_L * this.cueStates.RIM_L.currentInt,
+      this.cueSignalLevels.RIM_R * this.cueStates.RIM_R.currentInt
+    );
+    const keyLevel = this.cueSignalLevels.KEY * this.cueStates.KEY.currentInt;
+    const sig = (rimPeak + keyLevel) * 0.5;
     return THREE.MathUtils.clamp(
-      beamFactor * 0.2 + (sig * 0.4 + this.audioBeatPulse * 0.35) * this.audioBlend,
+      beamFactor * 0.2 + (sig * 0.4 + this.audioBeatPulse * 0.25) * this.audioBlend,
       0,
       1
     );
@@ -1202,7 +1332,13 @@ export class LightingManager {
 
     for (const fixture of this.fixtures) {
       const id = fixture.group as AudioLightId;
-      const sig = this.audioActive ? this.getAudioSignalById(id) : 0;
+      const cueKey = FIXTURE_ID_TO_CUE_KEY[fixture.id];
+      const cueGate = cueKey ? THREE.MathUtils.lerp(1, this.cueStates[cueKey].currentInt, blend) : 1;
+      const sig = this.audioActive
+        ? cueKey
+          ? this.cueSignalLevels[cueKey]
+          : this.getAudioSignalById(id)
+        : 0;
       const cfg = this.audioProfile.channels[id];
       const beamOpacity = fixture.beam.visible ? fixture.beamMaterial.opacity : 0;
 
@@ -1214,23 +1350,26 @@ export class LightingManager {
             : fixture.group === 'backdrop'
               ? 0.28
               : 0.52;
-        scatterOpacity = beamOpacity * groupWeight * levelWeight;
+        scatterOpacity = beamOpacity * groupWeight * levelWeight * cueGate;
       } else if (
         isDynamicAudioMode &&
         fixture.light.visible &&
+        cueGate > 0.01 &&
         (fixture.group === 'key' ||
           fixture.group === 'corner' ||
           fixture.group === 'rim' ||
           fixture.group === 'columns')
       ) {
         const audioLevelScale = this.level === 'medium' ? 0.34 : levelWeight;
+        const cornerPulse = fixture.group === 'corner' ? this.audioBeatPulse * 0.015 : 0;
         scatterOpacity =
-          (0.014 + sig * 0.032 + this.audioBeatPulse * 0.015) *
+          (0.014 + sig * 0.032 + cornerPulse) *
           audioLevelScale *
+          cueGate *
           blend;
       }
 
-      if (scatterOpacity <= 0.002 || !fixture.light.visible) {
+      if (scatterOpacity <= 0.002 || !fixture.light.visible || cueGate <= 0.008) {
         fixture.scatteringMesh.visible = false;
         fixture.scatteringMaterial.uniforms.uOpacity.value = 0;
         continue;
@@ -1377,15 +1516,223 @@ export class LightingManager {
             : 1;
     const colorLerpRate =
       this.audioProfile.preset === 'stageGroove'
-        ? 4.6
+        ? 3.2
         : this.audioProfile.preset === 'cinematicContrast'
-          ? 1.4
-          : 3.0;
+          ? 1.25
+          : 2.6;
     this.audioColorPhase = THREE.MathUtils.damp(
       this.audioColorPhase,
       targetColorPhase,
       colorLerpRate,
       deltaSeconds
+    );
+  }
+
+  private getCuePrioritySignal(cueKey: CueFixtureKey, frame: AudioAnalysisFrame): number {
+    const sens = this.audioSensitivity;
+    switch (cueKey) {
+      case 'KEY':
+        return THREE.MathUtils.clamp(frame.bass * sens * 1.65, 0, 1);
+      case 'FILL':
+        return THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+      case 'TOP':
+        return THREE.MathUtils.clamp((frame.mid * 0.65 + frame.bass * 0.35) * sens * 1.75, 0, 1);
+      case 'RIM_L':
+      case 'RIM_R':
+        return THREE.MathUtils.clamp(frame.treble * sens * 2.1, 0, 1);
+      case 'BACKDROP':
+        return THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+    }
+  }
+
+  private applyCuePreset(preset: CuePreset, nowMs: number, fadeDurationMs: number) {
+    this.activeCuePresetName = preset.name;
+    this.lastCueSwitchMs = nowMs;
+    for (const key of CUE_FIXTURE_KEYS) {
+      const state = this.cueStates[key];
+      const nextActive = preset.active.includes(key);
+      const nextTarget = nextActive ? 1 : 0;
+      if (Math.abs(state.targetInt - nextTarget) > 0.001 || state.isActive !== nextActive) {
+        state.fadeFrom = state.currentInt;
+        state.targetInt = nextTarget;
+        state.isActive = nextActive;
+        state.fadeStartTime = nowMs;
+        state.fadeDurationMs = fadeDurationMs;
+      }
+    }
+  }
+
+  private updateCueEngine(nowMs: number, deltaSeconds: number) {
+    if (!this.audioActive || !this.audioFrame) return;
+
+    const frame = this.audioFrame;
+    const presetId = this.audioProfile.preset;
+    const rawEnergy = THREE.MathUtils.clamp(
+      Math.max(frame.energy, frame.rms * this.audioSensitivity * 1.9),
+      0,
+      1
+    );
+    const volRate = rawEnergy > this.smoothVol ? 7.5 : 3.2;
+    this.smoothVol = THREE.MathUtils.damp(this.smoothVol, rawEnergy, volRate, deltaSeconds);
+
+    const presetChanged = presetId !== this.lastCuePresetId;
+    if (presetChanged) {
+      this.lastCuePresetId = presetId;
+      this.lastCueSwitchMs = 0;
+      this.lastCueBeatCount = -1;
+      this.cueSequenceIndex = 0;
+      this.activeCuePresetName = '';
+    }
+
+    const isDefault = presetId === 'luxuryBright' || presetId === 'custom';
+    const isSmooth = presetId === 'cinematicContrast';
+    const isDynamic = presetId === 'stageGroove';
+
+    // Set per-fixture attack & release envelopes independently
+    const attack = isSmooth ? 0.045 : isDynamic ? 0.22 : 0.12;
+    const release = isSmooth ? 0.025 : isDynamic ? 0.08 : 0.05;
+    for (const key of CUE_FIXTURE_KEYS) {
+      const state = this.cueStates[key];
+      state.attack = attack;
+      state.release = release;
+    }
+
+    const userFadeMs = THREE.MathUtils.clamp(this.transitionDurationMs, 100, 5000);
+
+    if (isDefault) {
+      // Mặc định: Fixed base trio KEY + RIM_L + RIM_R; open FILL, TOP, BACKDROP proportionally > 0.45
+      const extraOpen = THREE.MathUtils.clamp((this.smoothVol - 0.45) / 0.35, 0, 1);
+      for (const key of CUE_FIXTURE_KEYS) {
+        const state = this.cueStates[key];
+        const isBase = key === 'KEY' || key === 'RIM_L' || key === 'RIM_R';
+        state.targetInt = isBase ? 1 : extraOpen;
+        state.isActive = state.targetInt > 0.02;
+        state.fadeDurationMs = 0;
+      }
+      this.activeCuePresetName = 'default-base';
+    } else if (isSmooth) {
+      // Êm dịu (Ballad reference): Solo <-> Pair/Trio every 4-8 beats, cooldown >= 1800ms, Cubic Ease-In-Out driven by user ms
+      const isSlowTrack = frame.bpm !== null && frame.bpm < 88;
+      const beatInterval = isSlowTrack ? 4 : 8;
+      const beatReady =
+        frame.beatCount > 0 &&
+        frame.beatCount !== this.lastCueBeatCount &&
+        frame.beatCount % beatInterval === 0;
+      const firstInit = this.activeCuePresetName === '';
+      const cooldownOk = nowMs - this.lastCueSwitchMs >= 1800;
+
+      if (firstInit || (cooldownOk && beatReady)) {
+        const seq = CUE_PRESETS.smoothSequence;
+        const nextPreset = seq[this.cueSequenceIndex % seq.length];
+        this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
+        const fadeMs = THREE.MathUtils.clamp(userFadeMs * 1.15, 250, 5000);
+        this.applyCuePreset(nextPreset, nowMs, fadeMs);
+        this.lastCueBeatCount = frame.beatCount;
+      }
+    } else if (isDynamic) {
+      // Linh hoạt (EDM/Remix reference): Low energy dark contrast, mid smooth Sequential Chase, high/Drop Full Stage
+      const tier: 'low' | 'chase' | 'drop' =
+        frame.phase === 'drop' || this.smoothVol >= 0.72
+          ? 'drop'
+          : this.smoothVol >= 0.4
+            ? 'chase'
+            : 'low';
+      const tierChanged = tier !== this.lastDynamicTier;
+      const firstInit = this.activeCuePresetName === '';
+      const newBeat = frame.beatCount > 0 && frame.beatCount !== this.lastCueBeatCount;
+      const elapsed = nowMs - this.lastCueSwitchMs;
+
+      if (tier === 'drop') {
+        if (firstInit || tierChanged || (this.activeCuePresetName !== CUE_PRESETS.fullStage.name && elapsed >= 360)) {
+          const dropFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.32, 100, 2800);
+          this.applyCuePreset(CUE_PRESETS.fullStage, nowMs, dropFadeMs);
+          this.lastDynamicTier = 'drop';
+          this.lastCueBeatCount = frame.beatCount;
+        }
+      } else if (tier === 'chase') {
+        if (firstInit || tierChanged || (newBeat && elapsed >= 360)) {
+          const seq = CUE_PRESETS.chase;
+          const nextPreset = seq[this.cueSequenceIndex % seq.length];
+          this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
+          // Chase fade directly respects user's ms delay slider
+          const chaseFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.38, 100, 3200);
+          this.applyCuePreset(nextPreset, nowMs, chaseFadeMs);
+          this.lastDynamicTier = 'chase';
+          this.lastCueBeatCount = frame.beatCount;
+        }
+      } else {
+        if (firstInit || tierChanged || (newBeat && frame.beatCount % 4 === 0 && elapsed >= 900)) {
+          const seq = CUE_PRESETS.dynamicLow;
+          const nextPreset = seq[this.cueSequenceIndex % seq.length];
+          this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
+          const lowFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.45, 120, 3600);
+          this.applyCuePreset(nextPreset, nowMs, lowFadeMs);
+          this.lastDynamicTier = 'low';
+          this.lastCueBeatCount = frame.beatCount;
+        }
+      }
+    }
+
+    // Advance each of the 6 physical fixtures independently
+    const frameScale = Math.max(0.1, deltaSeconds * 60);
+    for (const key of CUE_FIXTURE_KEYS) {
+      const state = this.cueStates[key];
+      const priorityRaw = this.getCuePrioritySignal(key, frame);
+      const shapedSignal = isSmooth ? Math.sin(priorityRaw * (Math.PI / 2)) : priorityRaw;
+      const sigRate = shapedSignal > this.cueSignalLevels[key] ? state.attack : state.release;
+      const sigStep = 1 - (1 - sigRate) ** frameScale;
+      this.cueSignalLevels[key] = THREE.MathUtils.clamp(
+        this.cueSignalLevels[key] + (shapedSignal - this.cueSignalLevels[key]) * sigStep,
+        0,
+        1
+      );
+
+      if (state.fadeDurationMs > 0) {
+        const t = THREE.MathUtils.clamp((nowMs - state.fadeStartTime) / state.fadeDurationMs, 0, 1);
+        const eased = cubicEaseInOut(t);
+        state.currentInt = THREE.MathUtils.lerp(state.fadeFrom, state.targetInt, eased);
+        if (t >= 1) {
+          state.fadeDurationMs = 0;
+        }
+      } else {
+        const dimRate = state.targetInt > state.currentInt ? state.attack : state.release;
+        const dimStep = 1 - (1 - dimRate) ** frameScale;
+        state.currentInt = THREE.MathUtils.clamp(
+          state.currentInt + (state.targetInt - state.currentInt) * dimStep,
+          0,
+          1
+        );
+      }
+    }
+
+    // Mirror real per-fixture active levels into UI channel meters (without modifying 3 extra background fixtures)
+    this.audioChannelLevels.key = THREE.MathUtils.clamp(
+      this.cueSignalLevels.KEY * this.cueStates.KEY.currentInt,
+      0,
+      1
+    );
+    this.audioChannelLevels.fill = THREE.MathUtils.clamp(
+      this.cueSignalLevels.FILL * this.cueStates.FILL.currentInt,
+      0,
+      1
+    );
+    this.audioChannelLevels.top = THREE.MathUtils.clamp(
+      this.cueSignalLevels.TOP * this.cueStates.TOP.currentInt,
+      0,
+      1
+    );
+    this.audioChannelLevels.rim = THREE.MathUtils.clamp(
+      Math.max(
+        this.cueSignalLevels.RIM_L * this.cueStates.RIM_L.currentInt,
+        this.cueSignalLevels.RIM_R * this.cueStates.RIM_R.currentInt
+      ),
+      0,
+      1
+    );
+    this.audioChannelLevels.backdrop = THREE.MathUtils.clamp(
+      this.cueSignalLevels.BACKDROP * this.cueStates.BACKDROP.currentInt,
+      0,
+      1
     );
   }
 
@@ -1460,34 +1807,110 @@ export class LightingManager {
 
     const isDefaultMode = this.audioProfile.preset === 'luxuryBright';
 
-    // 4. All SpotLight fixtures (key, corner, fill, columns, top, rim, backdrop)
+    // 4. All SpotLight fixtures:
+    //    - 6 Cue fixtures (KEY, FILL, TOP, RIM_L, RIM_R, BACKDROP) are independently gated by cueStates
+    //    - 3 Extra background fixtures (corner, columns, lantern) remain stable (only corner has gentle beat flash in Dynamic)
     for (const fixture of this.fixtures) {
       const id = fixture.group as AudioLightId;
       const cfg = this.audioProfile.channels[id];
-      if (!cfg || !cfg.enabled) continue;
+      const cueKey = FIXTURE_ID_TO_CUE_KEY[fixture.id];
+      const cueState = cueKey ? this.cueStates[cueKey] : null;
+      const cueGate = cueState ? THREE.MathUtils.lerp(1, cueState.currentInt, blend) : 1;
 
-      const sig = this.getAudioSignalById(id);
-      const phaseMul = this.getPhaseMultiplier(id, frame.phase);
-      const flashAdd = beatPulse * cfg.beatFlash * 0.7;
-      const rawScale = THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul + flashAdd;
+      if (!cfg || !cfg.enabled) {
+        if (cueState) {
+          if (fixture.group === 'backdrop') {
+            fixture.light.power *= cueGate;
+            if (this.backdropModel) {
+              this.updateBackdropFixtureModel(
+                fixture,
+                this.backdropModel,
+                fixture.light.visible && cueGate > 0.008
+              );
+            }
+          } else {
+            fixture.light.intensity *= cueGate;
+          }
+          const alive = fixture.light.visible && cueGate > 0.008;
+          fixture.light.visible = alive;
+          if (!alive) {
+            fixture.beamMaterial.opacity = 0;
+            fixture.beam.visible = false;
+            if (fixture.sourceGlowMaterial && fixture.sourceGlow) {
+              fixture.sourceGlowMaterial.opacity = 0;
+              fixture.sourceGlow.visible = false;
+            }
+            if (fixture.rimFlareMaterial && fixture.rimFlare) {
+              fixture.rimFlareMaterial.opacity = 0;
+              fixture.rimFlare.visible = false;
+            }
+            if (fixture.backdropHaloMaterial && fixture.backdropHalo) {
+              fixture.backdropHaloMaterial.opacity = 0;
+              fixture.backdropHalo.visible = false;
+            }
+          }
+        }
+        continue;
+      }
+
+      const sig = cueKey ? this.cueSignalLevels[cueKey] : this.getAudioSignalById(id);
+      const isCornerFixture = fixture.group === 'corner';
+      const isStableExtraFixture = fixture.group === 'columns';
+      const isDynamicMode = this.audioProfile.preset === 'stageGroove';
+      const phaseMul = isStableExtraFixture ? 1 : this.getPhaseMultiplier(id, frame.phase);
+
+      // Curated video-matched beat-flash choreography in Linh hoạt (stageGroove):
+      // KEY, corner, stereo-alternated RIM_L/RIM_R (dual on Drop), and subtle BACKDROP bloom
+      let flashGain = 0;
+      if (!isStableExtraFixture && beatPulse > 0.002 && cfg.beatFlash > 0.001) {
+        if (isDynamicMode) {
+          if (isCornerFixture) {
+            flashGain = Math.max(0.32, cfg.beatFlash) * 0.82;
+          } else if (cueKey === 'KEY') {
+            flashGain = cfg.beatFlash * 0.85;
+          } else if (cueKey === 'RIM_L' || cueKey === 'RIM_R') {
+            const isDropPunch = frame.phase === 'drop' || this.smoothVol >= 0.72;
+            const stereoWeight = isDropPunch
+              ? 1
+              : (cueKey === 'RIM_L') === (frame.beatCount % 2 === 0)
+                ? 1
+                : 0.28;
+            flashGain = cfg.beatFlash * 0.9 * stereoWeight;
+          } else if (cueKey === 'BACKDROP') {
+            flashGain = cfg.beatFlash * 0.72;
+          } else {
+            flashGain = cfg.beatFlash * 0.5;
+          }
+        } else {
+          flashGain = cfg.beatFlash * 0.5;
+        }
+      }
+      const fixtureBeatPulse = beatPulse * flashGain;
+      const rawScale =
+        THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul + fixtureBeatPulse;
       const limitedScale = this.softLimit(rawScale, limiter);
-      const responseScale = THREE.MathUtils.lerp(1, limitedScale, blend);
+      const audioModScale = THREE.MathUtils.lerp(1, limitedScale, blend);
+      const finalScale = isStableExtraFixture
+        ? THREE.MathUtils.lerp(1, 0.94 + sig * 0.14, blend)
+        : audioModScale * cueGate;
 
       if (fixture.group === 'backdrop') {
         if (fixture.light.power > 0.002) {
-          fixture.light.power *= responseScale;
+          fixture.light.power *= finalScale;
         }
       } else if (fixture.light.intensity > 0.002) {
-        fixture.light.intensity *= responseScale;
+        fixture.light.intensity *= finalScale;
       }
-      fixture.light.visible = fixture.light.visible && responseScale > 0.04;
 
-      // Dynamic Beam Angle
-      if (Math.abs(cfg.angleSpread) > 0.002) {
+      const isLit = fixture.light.visible && finalScale > 0.008;
+      fixture.light.visible = isLit;
+
+      // Dynamic Beam Angle (only meaningful when lit)
+      if (isLit && Math.abs(cfg.angleSpread) > 0.002) {
         const baseAngle =
           fixture.group === 'backdrop' ? this.targetBackdropAngle : fixture.specification.angle;
         const targetAngle = THREE.MathUtils.clamp(
-          baseAngle + cfg.angleSpread * (sig * 0.9 + beatPulse * 0.25),
+          baseAngle + cfg.angleSpread * (sig * 0.85 + fixtureBeatPulse * 0.45),
           0.16,
           Math.PI / 2.2
         );
@@ -1495,7 +1918,7 @@ export class LightingManager {
       }
 
       // Dynamic Edge Softness (Penumbra)
-      if (Math.abs(cfg.penumbraShift) > 0.002) {
+      if (isLit && Math.abs(cfg.penumbraShift) > 0.002) {
         const basePenumbra =
           fixture.group === 'backdrop'
             ? this.targetBackdropPenumbra
@@ -1522,8 +1945,7 @@ export class LightingManager {
           blend
         );
 
-        // Throttle FOV update only when angle visibly shifts
-        if (nowMs - this.audioLastShadowFovUpdate > 140) {
+        if (isLit && nowMs - this.audioLastShadowFovUpdate > 140) {
           const desiredFov = THREE.MathUtils.radToDeg(fixture.light.angle * 2);
           if (Math.abs(fixture.light.shadow.camera.fov - desiredFov) > 2.0) {
             fixture.light.shadow.camera.fov = desiredFov;
@@ -1535,12 +1957,20 @@ export class LightingManager {
       }
 
       // Dynamic Color Shift (isolated strictly to Rim & Backdrop to preserve studio contrast)
-      if (!isDefaultMode && cfg.colorShift > 0.005 && (fixture.group === 'rim' || fixture.group === 'backdrop')) {
+      if (
+        !isDefaultMode &&
+        cfg.colorShift > 0.005 &&
+        (fixture.group === 'rim' || fixture.group === 'backdrop')
+      ) {
         if (fixture.group === 'rim') {
+          const rimMix =
+            cueKey === 'RIM_L'
+              ? 1 - this.audioColorPhase * 0.45
+              : this.audioColorPhase * 0.55 + 0.25;
           this.audioTempColor
             .copy(this.audioAccentColor)
             .lerp(
-              this.audioColorPhase > 0.5 ? this.audioCoolColor : this.audioWarmColor,
+              rimMix > 0.5 ? this.audioCoolColor : this.audioWarmColor,
               0.42
             );
         } else {
@@ -1554,77 +1984,119 @@ export class LightingManager {
         );
       }
 
-      // Glacial Cinema Drift (very slow gentle drift, keeping shadows & composition steady)
+      // Gentle Slow Drift (inactive cue fixtures smoothly return toward resting angle via cueGate)
       if (cfg.aimSweep > 0.005 && fixture.group !== 'columns' && fixture.group !== 'top') {
         const speed =
           this.audioProfile.preset === 'cinematicContrast'
-            ? 0.12
+            ? 0.09
             : this.audioProfile.preset === 'stageGroove'
               ? frame.phase === 'drop'
-                ? 0.26
-                : 0.22
-              : 0.1;
-        const amp = cfg.aimSweep * blend * (fixture.group === 'backdrop' ? 0.42 : 0.24);
+                ? 0.22
+                : 0.16
+              : 0.08;
+        const swayScale =
+          this.audioProfile.preset === 'cinematicContrast'
+            ? 0.18
+            : this.audioProfile.preset === 'stageGroove'
+              ? 0.22
+              : 0.12;
+        const amp =
+          cfg.aimSweep *
+          blend *
+          cueGate *
+          (fixture.group === 'backdrop' ? 0.48 : 0.3) *
+          (0.65 + swayScale);
         fixture.target.position.x += Math.sin(elapsedSeconds * speed + fixture.phase) * amp;
         fixture.target.position.y +=
           Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.3;
       }
 
-      // Keep Backdrop barn-door stand synchronized with dynamic angle & color
+      // Keep Backdrop barn-door stand, lens emissive & glow strictly coupled to cueGate
       if (fixture.group === 'backdrop' && this.backdropModel) {
-        this.updateBackdropFixtureModel(fixture, this.backdropModel, fixture.light.visible);
+        this.updateBackdropFixtureModel(fixture, this.backdropModel, isLit);
       }
 
-      // Dynamic Volumetric Beams & Glow/Flare/Halo Spread
-      const beamScaleBoost = 1 + atmosphere.beamBoost * (0.4 + sig * 0.85 + beatPulse * 0.3) * blend;
+      // Strict VFX Coupling: beam, glow, rim flare & halo ALL scale proportionally to currentInt (cueGate) & fixtureBeatPulse
+      const beamScaleBoost =
+        1 +
+        atmosphere.beamBoost *
+          (0.38 + sig * 0.8 + fixtureBeatPulse * 0.55) *
+          blend;
       const beamCap = this.level === 'bright' ? 0.1 : this.level === 'medium' ? 0.22 : 0.26;
       if (fixture.beam.visible) {
-        fixture.beamMaterial.color.copy(fixture.light.color);
-        fixture.beamMaterial.opacity = Math.min(
-          beamCap,
-          fixture.beamMaterial.opacity * responseScale * beamScaleBoost
-        );
-        fixture.beam.scale.x *= 1 + (cfg.blurGlow - 0.5) * 0.14 * blend;
+        if (!isLit) {
+          fixture.beamMaterial.opacity = 0;
+          fixture.beam.visible = false;
+        } else {
+          fixture.beamMaterial.color.copy(fixture.light.color);
+          fixture.beamMaterial.opacity = Math.min(
+            beamCap,
+            fixture.beamMaterial.opacity * finalScale * beamScaleBoost
+          );
+          fixture.beam.visible = fixture.beamMaterial.opacity > 0.002;
+          fixture.beam.scale.x *= 1 + (cfg.blurGlow - 0.5) * 0.14 * blend;
+        }
       }
 
-      const glowBoost = (0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + beatPulse * 0.22));
-      if (fixture.sourceGlowMaterial && fixture.sourceGlow?.visible) {
-        fixture.sourceGlowMaterial.color.copy(fixture.light.color);
-        fixture.sourceGlowMaterial.opacity = Math.min(
-          0.26,
-          fixture.sourceGlowMaterial.opacity * responseScale * glowBoost
-        );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
-        fixture.sourceGlow.scale.multiplyScalar(s);
+      const glowBoost =
+        0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45);
+      if (fixture.sourceGlowMaterial && fixture.sourceGlow) {
+        if (!isLit) {
+          fixture.sourceGlowMaterial.opacity = 0;
+          fixture.sourceGlow.visible = false;
+        } else if (fixture.sourceGlow.visible) {
+          fixture.sourceGlowMaterial.color.copy(fixture.light.color);
+          fixture.sourceGlowMaterial.opacity = Math.min(
+            0.26,
+            fixture.sourceGlowMaterial.opacity * finalScale * glowBoost
+          );
+          fixture.sourceGlow.visible = fixture.sourceGlowMaterial.opacity > 0.002;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend;
+          fixture.sourceGlow.scale.multiplyScalar(s);
+        }
       }
-      if (fixture.rimFlareMaterial && fixture.rimFlare?.visible) {
-        fixture.rimFlareMaterial.color.copy(fixture.light.color);
-        fixture.rimFlareMaterial.opacity = Math.min(
-          0.3,
-          fixture.rimFlareMaterial.opacity * responseScale * glowBoost
-        );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend;
-        fixture.rimFlare.scale.x *= s;
-        fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend;
+      if (fixture.rimFlareMaterial && fixture.rimFlare) {
+        if (!isLit) {
+          fixture.rimFlareMaterial.opacity = 0;
+          fixture.rimFlare.visible = false;
+        } else if (fixture.rimFlare.visible) {
+          fixture.rimFlareMaterial.color.copy(fixture.light.color);
+          fixture.rimFlareMaterial.opacity = Math.min(
+            0.3,
+            fixture.rimFlareMaterial.opacity * finalScale * glowBoost
+          );
+          fixture.rimFlare.visible = fixture.rimFlareMaterial.opacity > 0.002;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend;
+          fixture.rimFlare.scale.x *= s;
+          fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend;
+        }
       }
-      if (fixture.backdropHaloMaterial && fixture.backdropHalo?.visible) {
-        fixture.backdropHaloMaterial.color.copy(fixture.light.color);
-        fixture.backdropHaloMaterial.opacity = Math.min(
-          0.28,
-          fixture.backdropHaloMaterial.opacity * responseScale * glowBoost
-        );
-        const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
-        fixture.backdropHalo.scale.multiplyScalar(s);
+      if (fixture.backdropHaloMaterial && fixture.backdropHalo) {
+        if (!isLit) {
+          fixture.backdropHaloMaterial.opacity = 0;
+          fixture.backdropHalo.visible = false;
+        } else if (fixture.backdropHalo.visible) {
+          fixture.backdropHaloMaterial.color.copy(fixture.light.color);
+          fixture.backdropHaloMaterial.opacity = Math.min(
+            0.28,
+            fixture.backdropHaloMaterial.opacity * finalScale * glowBoost
+          );
+          fixture.backdropHalo.visible = fixture.backdropHaloMaterial.opacity > 0.002;
+          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend;
+          fixture.backdropHalo.scale.multiplyScalar(s);
+        }
       }
     }
 
     if (this.dustMaterial && this.dustPoints?.visible) {
+      const keyGate = THREE.MathUtils.lerp(1, this.cueStates.KEY.currentInt, blend);
       const dustScale = THREE.MathUtils.lerp(
         1,
-        0.5 + this.getAudioSignalById('key') * 0.9 + atmosphere.beamBoost * 0.35,
+        (0.5 + this.cueSignalLevels.KEY * 0.9 + atmosphere.beamBoost * 0.35) * keyGate,
         blend
       );
       this.dustMaterial.opacity = Math.min(0.55, this.dustMaterial.opacity * dustScale);
+      this.dustPoints.visible = this.dustMaterial.opacity > 0.002;
     }
   }
 

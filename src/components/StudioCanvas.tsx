@@ -1,26 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuxuryStudioState, CameraPreset } from '../types';
+import { LuxuryStudioState } from '../types';
 import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
 import { LightingManager } from '../scene/LightingManager';
 
 interface StudioCanvasProps {
   studioState: LuxuryStudioState;
-  activeCameraPreset: CameraPreset;
-  onFpsUpdate?: (fps: number) => void;
+  onFpsUpdate?: (fps: number | null) => void;
 }
-
-const CAMERA_POSITIONS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  hero: { pos: [0, 3.2, 11.5], target: [0, 2.2, 0] },
-  column: { pos: [-2.2, 2.6, 1.4], target: [-2.6, 2.5, -2.9] },
-  mantel: { pos: [0, 2.2, 3.8], target: [0, 2.0, -3.0] },
-  wide: { pos: [0, 4.2, 14.0], target: [0, 2.2, -1.0] },
-};
 
 export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   studioState,
-  activeCameraPreset,
   onFpsUpdate,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -28,24 +18,25 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const stateRef = useRef(studioState);
   stateRef.current = studioState;
 
-  const targetCamPos = useRef(new THREE.Vector3(...CAMERA_POSITIONS.hero.pos));
-  const targetCamLook = useRef(new THREE.Vector3(...CAMERA_POSITIONS.hero.target));
-  const isTransitioningCam = useRef(false);
+  const scheduleRenderRef = useRef<(() => void) | null>(null);
+  const lightingManagerRef = useRef<LightingManager | null>(null);
+  const cameraZoomRef = useRef<((zoomPercent: number) => void) | null>(null);
 
   useEffect(() => {
-    const config = CAMERA_POSITIONS[activeCameraPreset] || CAMERA_POSITIONS.hero;
-    targetCamPos.current.set(...config.pos);
-    targetCamLook.current.set(...config.target);
-    isTransitioningCam.current = true;
-  }, [activeCameraPreset]);
+    stateRef.current = studioState;
+    lightingManagerRef.current?.applyState(studioState);
+    cameraZoomRef.current?.(studioState.cameraZoomPercent);
+    scheduleRenderRef.current?.();
+  }, [studioState]);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xe8ecf0);
-    scene.fog = new THREE.FogExp2(0xe8ecf0, 0.016);
+    scene.background = new THREE.Color(0xf8f9fb);
+    const fog = new THREE.FogExp2(0xf8f9fb, 0.008);
+    scene.fog = fog;
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -53,84 +44,117 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       0.1,
       50
     );
-    camera.position.set(...CAMERA_POSITIONS.hero.pos);
+    camera.position.set(0, 3.5, 11.2);
+    const cameraTarget = new THREE.Vector3(0, 2.2, -0.5);
+    const baseCameraOffset = camera.position.clone().sub(cameraTarget);
+    camera.lookAt(cameraTarget);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     container.appendChild(renderer.domElement);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(...CAMERA_POSITIONS.hero.target);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
-    controls.maxPolarAngle = Math.PI / 2 - 0.02;
-    controls.minDistance = 3.5;
-    controls.maxDistance = 18.0;
-    controls.addEventListener('start', () => {
-      isTransitioningCam.current = false;
-    });
-
-    const sceneComponents: FullStudioSceneComponents = buildFullStudioScene();
-    scene.add(sceneComponents.root);
-
-    const lightingManager = new LightingManager(scene, renderer);
 
     let frameId = 0;
     let frameCount = 0;
     let lastFpsTime = performance.now();
-    const clock = new THREE.Clock();
+    let lastFrameTime = lastFpsTime;
+    const animationStartTime = lastFrameTime;
+    const scheduleRender = () => {
+      if (!frameId) {
+        frameCount = 0;
+        lastFpsTime = performance.now();
+        lastFrameTime = lastFpsTime;
+        frameId = requestAnimationFrame(animate);
+      }
+    };
+    scheduleRenderRef.current = scheduleRender;
+
+    let currentZoomPercent = 100;
+    let cameraZoomAnimating = false;
+    let cameraZoomStartTime = 0;
+    const cameraZoomStartPosition = camera.position.clone();
+    const cameraZoomTargetPosition = camera.position.clone();
+    const updateCameraZoom = (zoomPercent: number) => {
+      const safeZoomPercent = THREE.MathUtils.clamp(zoomPercent, 50, 150);
+      if (safeZoomPercent === currentZoomPercent) return;
+
+      currentZoomPercent = safeZoomPercent;
+      cameraZoomStartPosition.copy(camera.position);
+      cameraZoomTargetPosition
+        .copy(cameraTarget)
+        .addScaledVector(baseCameraOffset, 100 / safeZoomPercent);
+      cameraZoomStartTime = performance.now();
+      cameraZoomAnimating = true;
+      scheduleRender();
+    };
+    cameraZoomRef.current = updateCameraZoom;
+
+    const sceneComponents: FullStudioSceneComponents = buildFullStudioScene();
+    scene.add(sceneComponents.root);
+
+    const lightingManager = new LightingManager(
+      scene,
+      renderer,
+      camera,
+      fog,
+      sceneComponents.lanternPointLight
+    );
+    lightingManagerRef.current = lightingManager;
+    lightingManager.applyState(stateRef.current);
 
     function animate() {
-      frameId = requestAnimationFrame(animate);
+      frameId = 0;
+      const isHidden = document.hidden;
+      const nowFrame = performance.now();
+      const delta = Math.min((nowFrame - lastFrameTime) / 1000, 0.05);
+      lastFrameTime = nowFrame;
 
-      const time = clock.getElapsedTime();
-
-      frameCount++;
-      const now = performance.now();
-      if (now - lastFpsTime >= 1000) {
-        if (onFpsUpdate) {
-          onFpsUpdate(Math.round((frameCount * 1000) / (now - lastFpsTime)));
-        }
+      if (isHidden) {
         frameCount = 0;
-        lastFpsTime = now;
-      }
-
-      if (isTransitioningCam.current) {
-        camera.position.lerp(targetCamPos.current, 0.08);
-        controls.target.lerp(targetCamLook.current, 0.08);
-        if (
-          camera.position.distanceTo(targetCamPos.current) < 0.04 &&
-          controls.target.distanceTo(targetCamLook.current) < 0.04
-        ) {
-          isTransitioningCam.current = false;
+        onFpsUpdate?.(null);
+      } else {
+        frameCount++;
+        const now = performance.now();
+        if (now - lastFpsTime >= 1000) {
+          onFpsUpdate?.(Math.round((frameCount * 1000) / (now - lastFpsTime)));
+          frameCount = 0;
+          lastFpsTime = now;
         }
       }
 
-      controls.update();
-      lightingManager.applyState(stateRef.current);
-
-      // Candle flicker
-      if (sceneComponents.lanternPointLight) {
-        const flicker = Math.sin(time * 12.0) * 0.15 + (Math.random() - 0.5) * 0.1;
-        sceneComponents.lanternPointLight.intensity = stateRef.current.lanternLightOn
-          ? 2.0 * (1 + flicker)
-          : 0;
+      let keepAnimating = false;
+      if (cameraZoomAnimating) {
+        const progress = THREE.MathUtils.clamp(
+          (nowFrame - cameraZoomStartTime) / 400,
+          0,
+          1
+        );
+        const easedProgress = 1 - (1 - progress) ** 3;
+        camera.position.lerpVectors(
+          cameraZoomStartPosition,
+          cameraZoomTargetPosition,
+          easedProgress
+        );
+        camera.lookAt(cameraTarget);
+        cameraZoomAnimating = progress < 1;
       }
+
+      keepAnimating = lightingManager.update(
+        delta,
+        (nowFrame - animationStartTime) / 1000
+      ) || cameraZoomAnimating;
 
       renderer.render(scene, camera);
+      if (keepAnimating && !isHidden) {
+        frameId = requestAnimationFrame(animate);
+      } else if (!keepAnimating) {
+        frameCount = 0;
+        onFpsUpdate?.(null);
+      }
     }
-
-    animate();
 
     const handleResize = () => {
       if (!container) return;
@@ -139,15 +163,52 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      scheduleRender();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (frameId) cancelAnimationFrame(frameId);
+        frameId = 0;
+        frameCount = 0;
+        onFpsUpdate?.(null);
+      } else {
+        lastFrameTime = performance.now();
+        scheduleRender();
+      }
     };
 
     window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    scheduleRender();
 
     return () => {
-      cancelAnimationFrame(frameId);
+      if (frameId) cancelAnimationFrame(frameId);
+      scheduleRenderRef.current = null;
+      lightingManagerRef.current = null;
+      cameraZoomRef.current = null;
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       lightingManager.dispose();
-      controls.dispose();
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materialResources = new Set<THREE.Material>();
+      const textures = new Set<THREE.Texture>();
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        if (mesh.material) {
+          const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          meshMaterials.forEach((material) => {
+            materialResources.add(material);
+            Object.values(material).forEach((value) => {
+              if (value instanceof THREE.Texture) textures.add(value);
+            });
+          });
+        }
+      });
+      geometries.forEach((geometry) => geometry.dispose());
+      materialResources.forEach((material) => material.dispose());
+      textures.forEach((texture) => texture.dispose());
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
@@ -155,5 +216,5 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     };
   }, []);
 
-  return <div ref={mountRef} className="w-full h-full block select-none cursor-grab active:cursor-grabbing" />;
+  return <div ref={mountRef} className="w-full h-full block select-none cursor-default" />;
 };

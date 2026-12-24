@@ -168,6 +168,115 @@ export function createSoftGlowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
+export function createDiffusedPanelTexture(): THREE.CanvasTexture {
+  const width = 256;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the softbox diffusion texture.');
+
+  const gradient = context.createRadialGradient(
+    width / 2,
+    height / 2,
+    height * 0.08,
+    width / 2,
+    height / 2,
+    width * 0.62
+  );
+  gradient.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+  gradient.addColorStop(0.55, 'rgba(255, 255, 255, 0.62)');
+  gradient.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, width, height);
+
+  context.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  context.lineWidth = 1;
+  for (let x = 0; x <= width; x += 16) {
+    context.beginPath();
+    context.moveTo(x, 0);
+    context.lineTo(x, height);
+    context.stroke();
+  }
+  for (let y = 0; y <= height; y += 16) {
+    context.beginPath();
+    context.moveTo(0, y);
+    context.lineTo(width, y);
+    context.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+export function createAnamorphicFlareTexture(): THREE.CanvasTexture {
+  const width = 512;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the anamorphic flare texture.');
+
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    const vertical = Math.exp(-(((y - height / 2) / (height * 0.09)) ** 2) * 2);
+    for (let x = 0; x < width; x++) {
+      const horizontal = Math.exp(-(((x - width / 2) / (width * 0.43)) ** 2) * 2.4);
+      const offset = (y * width + x) * 4;
+      image.data[offset] = 255;
+      image.data[offset + 1] = 255;
+      image.data[offset + 2] = 255;
+      image.data[offset + 3] = Math.round(235 * vertical * horizontal);
+    }
+  }
+  context.putImageData(image, 0, 0);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+export function createSoftBeamTexture(): THREE.CanvasTexture {
+  const width = 128;
+  const height = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the soft light-beam texture.');
+
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    const alongBeam = y / (height - 1);
+    const spread = 0.08 + alongBeam * 0.8;
+    const endFade = Math.sin(Math.PI * alongBeam) ** 0.45;
+
+    for (let x = 0; x < width; x++) {
+      const acrossBeam = (x / (width - 1)) * 2 - 1;
+      const distance = acrossBeam / spread;
+      const falloff = Math.exp(-distance * distance * 2.2);
+      const offset = (y * width + x) * 4;
+      const alpha = Math.round(220 * endFade * falloff);
+      image.data[offset] = 255;
+      image.data[offset + 1] = 255;
+      image.data[offset + 2] = 255;
+      image.data[offset + 3] = alpha;
+    }
+  }
+  context.putImageData(image, 0, 0);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
 /**
  * Soft Radial Contact Shadow Texture
  */

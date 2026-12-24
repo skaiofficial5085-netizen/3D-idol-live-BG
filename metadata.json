@@ -1,6 +1,6 @@
 {
-  "name": "3D Greek Studio: Physical Lighting & Real-time Shadows",
-  "description": "Photorealistic 3D studio stage featuring physical inverse-square lighting, high-precision soft shadows, IBL reflections, and real-time cinematic light effects.",
+  "name": "3D Greek Studio: Interactive Stage Lighting",
+  "description": "A fixed-camera Greek studio scene with adjustable white, warm, cool, and sunset lighting, soft shadows, and pastel accents.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

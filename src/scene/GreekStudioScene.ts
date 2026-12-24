@@ -4,6 +4,7 @@ export interface FullStudioSceneComponents {
   root: THREE.Group;
   floor: THREE.Mesh;
   backdrop: THREE.Mesh;
+  backdropMaterial: THREE.MeshStandardMaterial;
   columns: THREE.Group[];
   mantel: THREE.Group;
   stools: THREE.Group[];
@@ -24,7 +25,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.fillStyle = '#f5f7fa';
+      ctx.fillStyle = '#fafaf8';
       ctx.fillRect(0, 0, 512, 512);
       for (let i = 0; i < 40; i++) {
         ctx.beginPath();
@@ -40,27 +41,59 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
       }
     }
     const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(4, 3);
     return tex;
   }
 
+  function createSoftBackdropTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#eef1f5';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const washes = [
+        { x: 55, y: 90, radius: 180, color: '215, 233, 255', opacity: 0.24 },
+        { x: 205, y: 110, radius: 165, color: '255, 232, 225', opacity: 0.18 },
+        { x: 135, y: 40, radius: 175, color: '255, 255, 255', opacity: 0.32 },
+      ];
+      washes.forEach(({ x, y, radius, color, opacity }) => {
+        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        gradient.addColorStop(0, `rgba(${color}, ${opacity})`);
+        gradient.addColorStop(1, `rgba(${color}, 0)`);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      });
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    return texture;
+  }
+
   const floorMat = new THREE.MeshStandardMaterial({
     map: createMarbleTexture(),
-    roughness: 0.28,
-    metalness: 0.05,
+    roughness: 0.42,
+    metalness: 0.02,
     color: 0xffffff,
   });
 
   const backdropMat = new THREE.MeshStandardMaterial({
-    color: 0xeef1f6,
-    roughness: 0.9,
-    metalness: 0.0,
+    map: createSoftBackdropTexture(),
+    color: 0xffffff,
+    roughness: 0.94,
+    metalness: 0,
   });
 
   const plasterMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f7f5,
+    color: 0xffffff,
     roughness: 0.6,
     metalness: 0.02,
   });
@@ -127,15 +160,22 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     // Flutes (ridges)
     const fluteCount = 14;
     const ridgeGeo = new THREE.CylinderGeometry(0.03, 0.035, shaftH, 6);
+    const ridges = new THREE.InstancedMesh(ridgeGeo, plasterMat, fluteCount);
+    const ridgeMatrix = new THREE.Matrix4();
     for (let i = 0; i < fluteCount; i++) {
       const angle = (i / fluteCount) * Math.PI * 2;
-      const ridge = new THREE.Mesh(ridgeGeo, plasterMat);
       const rDist = radius * 0.92;
-      ridge.position.set(Math.cos(angle) * rDist, 0.3 + shaftH / 2, Math.sin(angle) * rDist);
-      ridge.castShadow = true;
-      ridge.receiveShadow = true;
-      group.add(ridge);
+      ridgeMatrix.makeTranslation(
+        Math.cos(angle) * rDist,
+        0.3 + shaftH / 2,
+        Math.sin(angle) * rDist
+      );
+      ridges.setMatrixAt(i, ridgeMatrix);
     }
+    ridges.castShadow = true;
+    ridges.receiveShadow = true;
+    ridges.computeBoundingSphere();
+    group.add(ridges);
 
     const capY = 0.3 + shaftH;
     const echinus = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.2, radius * 0.9, 0.18, 24), plasterMat);
@@ -271,9 +311,9 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     candle.castShadow = true;
     group.add(candle);
 
-    lanternPointLight = new THREE.PointLight(0xff9933, 2.0, 5.5, 2.0);
+    lanternPointLight = new THREE.PointLight(0xff9933, 1.2, 5.5, 2.0);
     lanternPointLight.position.y = 0.36;
-    lanternPointLight.castShadow = true;
+    lanternPointLight.castShadow = false;
     group.add(lanternPointLight);
 
     return group;
@@ -294,18 +334,25 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     vase.castShadow = true;
     group.add(vase);
 
-    for (let i = 0; i < 18; i++) {
-      const col = colors[i % colors.length];
-      const bloom = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.055, 0),
-        new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 })
-      );
-      const ang = Math.random() * Math.PI * 2;
-      const dist = Math.random() * 0.22;
-      bloom.position.set(Math.cos(ang) * dist, 0.34 + Math.random() * 0.2, Math.sin(ang) * dist);
-      bloom.castShadow = true;
-      group.add(bloom);
-    }
+    const bloomGeo = new THREE.DodecahedronGeometry(0.055, 0);
+    const bloomMatrix = new THREE.Matrix4();
+    colors.forEach((col, colorIndex) => {
+      const bloomMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 });
+      const blooms = new THREE.InstancedMesh(bloomGeo, bloomMat, 4);
+      let instanceIndex = 0;
+      for (let i = colorIndex; i < 18; i += colors.length) {
+        const ang = i * 2.399963;
+        const normalized = i / 18;
+        const dist = 0.22 * Math.sqrt(normalized);
+        const height = 0.34 + ((i * 0.61803398875) % 1) * 0.2;
+        bloomMatrix.makeTranslation(Math.cos(ang) * dist, height, Math.sin(ang) * dist);
+        blooms.setMatrixAt(instanceIndex++, bloomMatrix);
+      }
+      blooms.count = instanceIndex;
+      blooms.castShadow = true;
+      blooms.computeBoundingSphere();
+      group.add(blooms);
+    });
     return group;
   }
 
@@ -437,6 +484,7 @@ export function buildFullStudioScene(): FullStudioSceneComponents {
     root,
     floor,
     backdrop,
+    backdropMaterial: backdropMat,
     columns,
     mantel,
     stools,

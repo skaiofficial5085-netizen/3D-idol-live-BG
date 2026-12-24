@@ -1,53 +1,149 @@
 import React from 'react';
-import { Sun, RotateCcw, Power } from 'lucide-react';
-import { LuxuryStudioState, CameraPreset, LightingVibe, LightLevel } from '../types';
+import { LockKeyhole, Palette, RotateCcw, Sun, Power } from 'lucide-react';
+import {
+  AccentPalette,
+  LuxuryStudioState,
+  LightingVibe,
+  LightLevel,
+  StudioOverlayText,
+} from '../types';
 
 interface LightingConsoleProps {
+  visible: boolean;
   state: LuxuryStudioState;
   onChange: (updater: (prev: LuxuryStudioState) => LuxuryStudioState) => void;
-  activeCameraPreset: CameraPreset;
-  onCameraPresetChange: (preset: CameraPreset) => void;
   onReset: () => void;
-  fps: number;
+  titleText: StudioOverlayText;
+  onTitleTextChange: (titleText: StudioOverlayText) => void;
+  fps: number | null;
 }
 
+function isAccentPalette(value: string): value is AccentPalette {
+  return value === 'bluePink' || value === 'violet' || value === 'cyan';
+}
+
+interface SliderControlProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  output: string;
+  onChange: (value: number) => void;
+}
+
+const SliderControl: React.FC<SliderControlProps> = ({
+  label,
+  value,
+  min,
+  max,
+  step,
+  output,
+  onChange,
+}) => (
+  <label className="flex min-w-0 flex-col gap-1 text-[11px] text-slate-300">
+    <span className="flex items-center justify-between gap-2">
+      <span>{label}</span>
+      <output className="font-mono text-slate-400">{output}</output>
+    </span>
+    <input
+      type="range"
+      aria-label={label}
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(event) => onChange(Number(event.target.value))}
+      className="w-full accent-sky-400"
+    />
+  </label>
+);
+
 export const LightingConsole: React.FC<LightingConsoleProps> = ({
+  visible,
   state,
   onChange,
-  activeCameraPreset,
-  onCameraPresetChange,
   onReset,
+  titleText,
+  onTitleTextChange,
   fps,
 }) => {
   const toggleLight = (key: keyof LuxuryStudioState) => {
-    onChange((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+    onChange((prev) => {
+      const nextValue = !prev[key];
+      return key === 'autoCycleOn'
+        ? { ...prev, autoCycleOn: nextValue }
+        : { ...prev, [key]: nextValue, autoCycleOn: false };
+    });
   };
 
   const setVibe = (vibe: LightingVibe) => {
-    onChange((prev) => ({ ...prev, vibe }));
+    onChange((prev) => ({ ...prev, vibe, autoCycleOn: false }));
   };
 
   const setLevel = (level: LightLevel) => {
-    onChange((prev) => ({ ...prev, level }));
+    onChange((prev) => ({ ...prev, level, autoCycleOn: false }));
   };
 
+  const updateBackdrop = (
+    changes: Partial<
+      Pick<
+        LuxuryStudioState,
+        | 'backdropColor'
+        | 'backdropPowerLumens'
+        | 'backdropBeamAngle'
+        | 'backdropPenumbra'
+        | 'backdropDistance'
+      >
+    >
+  ) => {
+    onChange((prev) => ({ ...prev, ...changes, autoCycleOn: false }));
+  };
+
+  const backdropGels = [
+    { label: 'Xanh studio', color: '#3b82f6' },
+    { label: 'Trắng ấm', color: '#fff3d6' },
+    { label: 'Cam hoàng hôn', color: '#ff8c42' },
+    { label: 'Tím pastel', color: '#a855f7' },
+  ];
+  const backdropAngleDegrees = Number(
+    ((state.backdropBeamAngle * 180) / Math.PI).toFixed(1)
+  );
+  const zoomPresets = [50, 75, 100, 125, 150];
+
   return (
-    <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 w-[94vw] max-w-4xl bg-slate-900/85 backdrop-blur-xl border border-slate-700/60 rounded-2xl shadow-2xl p-3 text-slate-200 select-none">
-      <div className="flex flex-col gap-2.5">
+    <div
+      id="lighting-console"
+      className={`${visible ? '' : 'hidden'} absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[92vw] max-w-3xl max-h-[calc(100%_-_1.5rem)] overflow-y-auto overscroll-contain bg-slate-900/85 backdrop-blur-xl border border-slate-700/60 rounded-2xl shadow-2xl p-2 text-slate-200 select-none`}
+    >
+      <div className="flex flex-col gap-2">
         {/* Top Row: Light Switches & Vibe / Level */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Light Switches */}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
             <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 mr-1 flex items-center gap-1">
               <Sun className="w-3.5 h-3.5" />
               Đèn:
             </span>
 
             <button
+              type="button"
+              onClick={() => toggleLight('ambientLightOn')}
+              aria-pressed={state.ambientLightOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.ambientLightOn
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Power className="w-3 h-3" />
+              <span>Môi trường</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => toggleLight('keyLightOn')}
+              aria-pressed={state.keyLightOn}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
                 state.keyLightOn
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
@@ -59,7 +155,65 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </button>
 
             <button
+              type="button"
+              onClick={() => toggleLight('leftCornerLightOn')}
+              aria-pressed={state.leftCornerLightOn}
+              className={`px-2 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.leftCornerLightOn
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Power className="w-3 h-3" />
+              <span>Góc trái</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('fillLightOn')}
+              aria-pressed={state.fillLightOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.fillLightOn
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Power className="w-3 h-3" />
+              <span>Fill</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('columnLightsOn')}
+              aria-pressed={state.columnLightsOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.columnLightsOn
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Power className="w-3 h-3" />
+              <span>Rọi Cột</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('topLightOn')}
+              aria-pressed={state.topLightOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.topLightOn
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Power className="w-3 h-3" />
+              <span>Đỉnh mềm</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => toggleLight('rimLightOn')}
+              aria-pressed={state.rimLightOn}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
                 state.rimLightOn
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
@@ -71,7 +225,35 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </button>
 
             <button
+              type="button"
+              onClick={() => toggleLight('lightBeamsOn')}
+              aria-pressed={state.lightBeamsOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                state.lightBeamsOn
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Tia sáng
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('autoCycleOn')}
+              aria-pressed={state.autoCycleOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                state.autoCycleOn
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Tự động
+            </button>
+
+            <button
+              type="button"
               onClick={() => toggleLight('backdropLightOn')}
+              aria-pressed={state.backdropLightOn}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
                 state.backdropLightOn
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
@@ -83,7 +265,9 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => toggleLight('lanternLightOn')}
+              aria-pressed={state.lanternLightOn}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
                 state.lanternLightOn
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
@@ -93,20 +277,69 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
               <Power className="w-3 h-3" />
               <span>Nến</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('accentLightsOn')}
+              aria-pressed={state.accentLightsOn}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                state.accentLightsOn
+                  ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/50 shadow-sm'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Palette className="w-3 h-3" />
+              <span>Đèn màu</span>
+            </button>
+
+            <label className="flex items-center gap-1 text-[11px] text-slate-400">
+              Màu
+              <select
+                value={state.accentPalette}
+                onChange={(event) => {
+                  const palette = event.target.value;
+                  if (isAccentPalette(palette)) {
+                    onChange((prev) => ({ ...prev, accentPalette: palette, autoCycleOn: false }));
+                  }
+                }}
+                aria-label="Bảng màu đèn nhấn"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-fuchsia-400"
+              >
+                <option value="bluePink">Lam + Hồng</option>
+                <option value="violet">Tím</option>
+                <option value="cyan">Xanh ngọc</option>
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => toggleLight('shadowsEnabled')}
+              aria-pressed={state.shadowsEnabled}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                state.shadowsEnabled
+                  ? 'bg-slate-700 text-slate-200 border border-slate-600'
+                  : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Bóng
+            </button>
           </div>
 
           {/* Vibe buttons */}
           <div className="flex items-center bg-slate-800/80 rounded-xl p-0.5 border border-slate-700">
             {(
               [
+                { id: 'neutral', label: 'Trắng Studio' },
                 { id: 'warm', label: 'Tông Ấm' },
                 { id: 'cool', label: 'Tông Lạnh' },
                 { id: 'sunset', label: 'Hoàng Hôn' },
               ] as { id: LightingVibe; label: string }[]
             ).map((v) => (
               <button
+                type="button"
                 key={v.id}
                 onClick={() => setVibe(v.id)}
+                aria-pressed={state.vibe === v.id}
                 className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   state.vibe === v.id
                     ? 'bg-amber-500 text-slate-950 font-bold'
@@ -119,7 +352,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Levels, Camera Presets, FPS, Reset */}
+        {/* Bottom row: intensity, fixed camera status, FPS, reset */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-slate-800">
           {/* Level buttons */}
           <div className="flex items-center gap-1.5">
@@ -133,8 +366,10 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                 ] as { id: LightLevel; label: string }[]
               ).map((l) => (
                 <button
+                  type="button"
                   key={l.id}
                   onClick={() => setLevel(l.id)}
+                  aria-pressed={state.level === l.id}
                   className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     state.level === l.id
                       ? 'bg-slate-700 text-white font-bold'
@@ -147,36 +382,19 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </div>
           </div>
 
-          {/* Camera Presets & FPS */}
+          {/* Fixed camera status, FPS, and reset */}
           <div className="flex items-center gap-2">
-            <div className="flex items-center bg-slate-800/80 rounded-xl p-0.5 border border-slate-700">
-              {(
-                [
-                  { id: 'hero', label: 'Chính' },
-                  { id: 'column', label: 'Cột' },
-                  { id: 'mantel', label: 'Lò Sưởi' },
-                  { id: 'wide', label: 'Toàn Cảnh' },
-                ] as { id: CameraPreset; label: string }[]
-              ).map((cam) => (
-                <button
-                  key={cam.id}
-                  onClick={() => onCameraPresetChange(cam.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                    activeCameraPreset === cam.id
-                      ? 'bg-amber-500 text-slate-950 font-bold'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {cam.label}
-                </button>
-              ))}
-            </div>
+            <span className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] text-slate-400">
+              <LockKeyhole className="h-3 w-3" />
+              Góc máy cố định
+            </span>
 
             <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/50 px-2 py-1 rounded-lg">
-              {fps} FPS
+              {fps === null ? '—' : fps} FPS
             </span>
 
             <button
+              type="button"
               onClick={onReset}
               title="Đặt lại mặc định"
               className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
@@ -185,6 +403,162 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </button>
           </div>
         </div>
+
+        <details className="border-t border-slate-800 pt-2">
+          <summary className="cursor-pointer text-xs font-semibold text-sky-200">
+            Zoom camera & độ trễ fade
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1 text-[11px] text-slate-300">
+              <span>Zoom camera</span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Zoom camera">
+                {zoomPresets.map((zoom) => (
+                  <button
+                    key={zoom}
+                    type="button"
+                    aria-pressed={state.cameraZoomPercent === zoom}
+                    onClick={() => onChange((prev) => ({ ...prev, cameraZoomPercent: zoom }))}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                      state.cameraZoomPercent === zoom
+                        ? 'bg-sky-400 text-slate-950 font-bold'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {zoom}%
+                  </button>
+                ))}
+              </div>
+            </div>
+            <SliderControl
+              label="Thời gian fade"
+              value={state.fadeDurationMs}
+              min={100}
+              max={5000}
+              step={100}
+              output={`${state.fadeDurationMs} ms`}
+              onChange={(fadeDurationMs) =>
+                onChange((prev) => ({ ...prev, fadeDurationMs }))
+              }
+            />
+          </div>
+        </details>
+
+        <details className="border-t border-slate-800 pt-2">
+          <summary className="cursor-pointer text-xs font-semibold text-sky-200">
+            Chỉnh sửa chữ trên khung hình
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3 sm:grid-cols-2">
+            <label className="flex min-w-0 flex-col gap-1 text-[11px] text-slate-300">
+              <span>Nhãn nhỏ</span>
+              <input
+                type="text"
+                aria-label="Nhãn nhỏ trên khung hình"
+                value={titleText.eyebrow}
+                maxLength={48}
+                onChange={(event) =>
+                  onTitleTextChange({ ...titleText, eyebrow: event.target.value })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-400"
+              />
+            </label>
+            <label className="flex min-w-0 flex-col gap-1 text-[11px] text-slate-300">
+              <span>Tiêu đề chính</span>
+              <input
+                type="text"
+                aria-label="Tiêu đề chính trên khung hình"
+                value={titleText.heading}
+                maxLength={80}
+                onChange={(event) =>
+                  onTitleTextChange({ ...titleText, heading: event.target.value })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-400"
+              />
+            </label>
+          </div>
+        </details>
+
+        <details className="border-t border-slate-800 pt-2">
+          <summary className="cursor-pointer text-xs font-semibold text-sky-200">
+            Điều chỉnh đèn hắt phông
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="flex flex-col gap-2">
+              <span className="text-[11px] text-slate-300">Gel màu</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {backdropGels.map((gel) => (
+                  <button
+                    key={gel.color}
+                    type="button"
+                    title={gel.label}
+                    aria-label={gel.label}
+                    aria-pressed={state.backdropColor.toLowerCase() === gel.color}
+                    onClick={() => updateBackdrop({ backdropColor: gel.color })}
+                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                      state.backdropColor.toLowerCase() === gel.color
+                        ? 'scale-110 border-white'
+                        : 'border-slate-500 hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: gel.color }}
+                  />
+                ))}
+                <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                  Tùy chọn
+                  <input
+                    type="color"
+                    value={state.backdropColor}
+                    aria-label="Màu tùy chỉnh đèn hắt phông"
+                    onChange={(event) =>
+                      updateBackdrop({ backdropColor: event.target.value })
+                    }
+                    className="h-7 w-9 cursor-pointer rounded border border-slate-600 bg-transparent p-0.5"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <SliderControl
+              label="Công suất"
+              value={state.backdropPowerLumens}
+              min={0}
+              max={1200}
+              step={10}
+              output={`${Math.round(state.backdropPowerLumens)} lm`}
+              onChange={(backdropPowerLumens) => updateBackdrop({ backdropPowerLumens })}
+            />
+
+            <SliderControl
+              label="Góc cánh chắn"
+              value={backdropAngleDegrees}
+              min={22.5}
+              max={60}
+              step={0.5}
+              output={`${backdropAngleDegrees.toFixed(1)}°`}
+              onChange={(angle) =>
+                updateBackdrop({ backdropBeamAngle: (angle * Math.PI) / 180 })
+              }
+            />
+
+            <SliderControl
+              label="Độ mềm viền"
+              value={state.backdropPenumbra}
+              min={0.1}
+              max={1}
+              step={0.05}
+              output={state.backdropPenumbra.toFixed(2)}
+              onChange={(backdropPenumbra) => updateBackdrop({ backdropPenumbra })}
+            />
+
+            <SliderControl
+              label="Khoảng cách tới phông"
+              value={state.backdropDistance}
+              min={1.5}
+              max={6}
+              step={0.1}
+              output={`${state.backdropDistance.toFixed(1)} m`}
+              onChange={(backdropDistance) => updateBackdrop({ backdropDistance })}
+            />
+          </div>
+        </details>
       </div>
     </div>
   );

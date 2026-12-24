@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LuxuryStudioState, CameraPreset } from '../types';
-import { buildOptimizedStudioScene, OptimizedSceneComponents } from '../scene/GreekStudioScene';
+import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
 import { LightingManager } from '../scene/LightingManager';
 
 interface StudioCanvasProps {
@@ -12,10 +12,10 @@ interface StudioCanvasProps {
 }
 
 const CAMERA_POSITIONS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  hero: { pos: [0, 2.8, 10.5], target: [0, 2.0, 0] },
-  column: { pos: [-2.2, 2.4, 1.2], target: [-2.6, 2.2, -3.0] },
-  mantel: { pos: [0, 2.0, 3.5], target: [0, 1.8, -2.8] },
-  wide: { pos: [0, 3.8, 13.0], target: [0, 2.0, -1.0] },
+  hero: { pos: [0, 3.2, 11.5], target: [0, 2.2, 0] },
+  column: { pos: [-2.2, 2.6, 1.4], target: [-2.6, 2.5, -2.9] },
+  mantel: { pos: [0, 2.2, 3.8], target: [0, 2.0, -3.0] },
+  wide: { pos: [0, 4.2, 14.0], target: [0, 2.2, -1.0] },
 };
 
 export const StudioCanvas: React.FC<StudioCanvasProps> = ({
@@ -44,7 +44,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf4f6f9);
+    scene.background = new THREE.Color(0xe8ecf0);
+    scene.fog = new THREE.FogExp2(0xe8ecf0, 0.016);
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -59,12 +60,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       powerPreference: 'high-performance',
     });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // Optimized DPR for 60 FPS
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.05;
 
     container.appendChild(renderer.domElement);
 
@@ -73,13 +74,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
     controls.maxPolarAngle = Math.PI / 2 - 0.02;
-    controls.minDistance = 3.0;
+    controls.minDistance = 3.5;
     controls.maxDistance = 18.0;
     controls.addEventListener('start', () => {
       isTransitioningCam.current = false;
     });
 
-    const sceneComponents: OptimizedSceneComponents = buildOptimizedStudioScene();
+    const sceneComponents: FullStudioSceneComponents = buildFullStudioScene();
     scene.add(sceneComponents.root);
 
     const lightingManager = new LightingManager(scene, renderer);
@@ -87,9 +88,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     let frameId = 0;
     let frameCount = 0;
     let lastFpsTime = performance.now();
+    const clock = new THREE.Clock();
 
     function animate() {
       frameId = requestAnimationFrame(animate);
+
+      const time = clock.getElapsedTime();
 
       frameCount++;
       const now = performance.now();
@@ -114,6 +118,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       controls.update();
       lightingManager.applyState(stateRef.current);
+
+      // Candle flicker
+      if (sceneComponents.lanternPointLight) {
+        const flicker = Math.sin(time * 12.0) * 0.15 + (Math.random() - 0.5) * 0.1;
+        sceneComponents.lanternPointLight.intensity = stateRef.current.lanternLightOn
+          ? 2.0 * (1 + flicker)
+          : 0;
+      }
 
       renderer.render(scene, camera);
     }

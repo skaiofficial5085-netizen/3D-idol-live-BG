@@ -1,13 +1,13 @@
+export type LightingVibe = 'warm' | 'cool' | 'sunset';
+export type LightLevel = 'dark' | 'medium' | 'bright';
 export type CameraPreset = 'hero' | 'column' | 'mantel' | 'wide';
 
 export interface LuxuryStudioState {
-  // Simple light switches (Bật/Tắt)
   keyLightOn: boolean;
   rimLightOn: boolean;
   backdropLightOn: boolean;
   lanternLightOn: boolean;
-  overheadLightOn: boolean;
-  
-  // Environment
   shadowsEnabled: boolean;
+  vibe: LightingVibe;
+  level: LightLevel;
 }

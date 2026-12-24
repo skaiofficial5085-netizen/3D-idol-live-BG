@@ -8,8 +8,9 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   rimLightOn: true,
   backdropLightOn: true,
   lanternLightOn: true,
-  overheadLightOn: true,
   shadowsEnabled: true,
+  vibe: 'warm',
+  level: 'bright',
 };
 
 export default function App() {
@@ -25,7 +26,7 @@ export default function App() {
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none flex items-center justify-center font-sans">
       {/* 16:9 Widescreen Luxury Studio Canvas Wrapper */}
-      <div className="relative w-full h-full max-w-[177.78vh] max-h-[56.25vw] aspect-video bg-[#f6f8fb] shadow-2xl overflow-hidden">
+      <div className="relative w-full h-full max-w-[177.78vh] max-h-[56.25vw] aspect-video bg-[#e8ecf0] shadow-2xl overflow-hidden">
         <StudioCanvas
           studioState={studioState}
           activeCameraPreset={activeCameraPreset}

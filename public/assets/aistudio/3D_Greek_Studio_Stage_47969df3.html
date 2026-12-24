@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Studio - Greek Columns Concept</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;1,400&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #111;
+            font-family: 'Inter', sans-serif;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        .font-serif-title {
+            font-family: 'Playfair Display', serif;
+        }
+        /* Glassmorphism panel */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+        }
+        .btn-vibe.active {
+            background: #1e293b;
+            color: #ffffff;
+            box-shadow: 0 4px 12px rgba(30, 41, 59, 0.3);
+        }
+    </style>
+</head>
+<body class="relative">
+
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Header Overlay (Minimal & Aesthetic) -->
+    <div class="pointer-events-none fixed top-5 left-6 z-10 flex flex-col">
+        <span class="text-[11px] font-semibold tracking-[0.25em] uppercase text-slate-600/80">3D Studio Concept</span>
+        <h1 class="font-serif-title text-2xl sm:text-3xl text-slate-800 tracking-wide">Greek Columns Stage</h1>
+    </div>
+
+    <!-- Controls Panel -->
+    <div class="fixed bottom-5 left-1/2 -translate-x-1/2 z-10 glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3 max-w-[95vw]">
+        <span class="text-xs font-medium text-slate-600 mr-1 hidden sm:inline">Tông màu:</span>
+        
+        <button id="btn-warm" class="btn-vibe active px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/60 hover:bg-white transition-all cursor-pointer">
+            Tông Ấm
+        </button>
+        <button id="btn-cool" class="btn-vibe px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/60 hover:bg-white transition-all cursor-pointer">
+            Tông Lạnh
+        </button>
+        <button id="btn-sunset" class="btn-vibe px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/60 hover:bg-white transition-all cursor-pointer">
+            Hoàng Hôn
+        </button>
+        
+        <div class="h-5 w-[1px] bg-slate-300 mx-1 hidden sm:block"></div>
+
+        <span class="text-xs font-medium text-slate-600 mr-1 hidden sm:inline">Ánh sáng:</span>
+        <button id="btn-level-dark" class="btn-level px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/60 hover:bg-white transition-all cursor-pointer">
+            Bóng tối
+        </button>
+        <button id="btn-level-medium" class="btn-level px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/60 hover:bg-white transition-all cursor-pointer">
+            Cân bằng
+        </button>
+        <button id="btn-level-bright" class="btn-level active px-3 py-1.5 rounded-xl text-xs font-medium text-white bg-slate-800 hover:bg-slate-700 transition-all cursor-pointer">
+            Chiếu sáng
+        </button>
+        <button id="btn-auto-cycle" class="px-3 py-1.5 rounded-xl text-xs font-medium text-amber-700 bg-amber-100/80 hover:bg-amber-200 transition-all cursor-pointer">
+            Tự động chuyển: Tắt
+        </button>
+        
+        <div class="h-5 w-[1px] bg-slate-300 mx-1 hidden sm:block"></div>
+        
+        <button id="btn-reset" class="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-white/80 hover:bg-white transition-all cursor-pointer flex items-center gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            Reset
+        </button>
+    </div>
+
+    <!-- Instructions Hint -->
+    <div class="pointer-events-none fixed bottom-20 sm:bottom-5 right-6 z-10 hidden md:flex items-center gap-2 text-[11px] text-slate-600/80 bg-white/50 backdrop-blur px-3 py-1.5 rounded-full">
+        <span>Kéo chuột: Xoay</span> • <span>Cuộn: Zoom</span> • <span>Chuột phải: Di chuyển</span>
+    </div>
+
+    <script>
+        // Biến toàn cục Three.js
+        let scene, camera, renderer, controls;
+        let ambientLight, hemiLight, keyLight, warmBackdropSpot, rimLight, fillLight;
+        let backdropMaterial, floorMaterial;
+        let animatedElements = [];
+
+        // Quản lý trạng thái ánh sáng mượt mà (Smooth Transition)
+        let currentVibe = 'warm';
+        let currentLevel = 'bright'; // 'dark' | 'medium' | 'bright'
+        let isAutoCycling = false;
+        let autoCycleTimer = 0;
+        const targetLighting = {
+            bgColor: new THREE.Color(0xe8ecf0),
+            ambientIntensity: 0.65,
+            hemiIntensity: 0.45,
+            keyIntensity: 0.95,
+            spotIntensity: 2.4,
+            fillIntensity: 0.45,
+            rimIntensity: 0.4,
+            exposure: 1.08
+        };
+
+        // Khởi tạo Scene khi trang load xong
+        window.onload = function() {
+            initScene();
+            buildStudioEnvironment();
+            buildPropsAndColumns();
+            setupLighting();
+            setupUIEvents();
+            animate();
+        };
+
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xe8ecf0);
+            // Thêm sương mù nhẹ để tạo chiều sâu mềm mại như studio thật
+            scene.fog = new THREE.FogExp2(0xe8ecf0, 0.018);
+
+            // Camera ngang (16:9 / Landscape)
+            camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 3.2, 11.5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+            container.appendChild(renderer.domElement);
+
+            // OrbitControls cho phép xoay ngắm tự do
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.target.set(0, 2.2, 0);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 - 0.03; // Không xuyên xuống dưới sàn
+            controls.minDistance = 4;
+            controls.maxDistance = 20;
+            controls.update();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // Tạo texture vân đá cẩm thạch trắng nhẹ cho sàn studio
+        function createMarbleTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = '#f3f4f6';
+            ctx.fillRect(0, 0, 512, 512);
+            
+            // Vẽ các vân mây xám nhạt
+            for (let i = 0; i < 45; i++) {
+                ctx.beginPath();
+                ctx.moveTo(Math.random() * 512, Math.random() * 512);
+                ctx.bezierCurveTo(
+                    Math.random() * 512, Math.random() * 512,
+                    Math.random() * 512, Math.random() * 512,
+                    Math.random() * 512, Math.random() * 512
+                );
+                ctx.strokeStyle = `rgba(180, 188, 198, ${Math.random() * 0.16})`;
+                ctx.lineWidth = Math.random() * 14 + 2;
+                ctx.stroke();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(4, 3);
+            return tex;
+        }
+
+        // Tạo phông nền vô cực (Cyclorama Studio Backdrop) có dải sáng mềm
+        function buildStudioEnvironment() {
+            const marbleTex = createMarbleTexture();
+            
+            // Sàn đá cẩm thạch sáng bóng nhẹ
+            const floorGeo = new THREE.PlaneGeometry(36, 28);
+            floorMaterial = new THREE.MeshStandardMaterial({
+                map: marbleTex,
+                roughness: 0.25,
+                metalness: 0.05,
+                color: 0xffffff
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Bức tường cong phía sau (Cyclorama Wall)
+            backdropMaterial = new THREE.MeshStandardMaterial({
+                color: 0xeef1f6,
+                roughness: 0.9,
+                metalness: 0.0
+            });
+            const wallGeo = new THREE.PlaneGeometry(34, 14);
+            const wall = new THREE.Mesh(wallGeo, backdropMaterial);
+            wall.position.set(0, 7, -4.5);
+            wall.receiveShadow = true;
+            scene.add(wall);
+
+            // Tấm cong nối sàn và tường tạo cảm giác studio vô cực
+            const coveGeo = new THREE.CylinderGeometry(2, 2, 34, 24, 1, true, Math.PI, Math.PI / 2);
+            const cove = new THREE.Mesh(coveGeo, backdropMaterial);
+            cove.rotation.z = Math.PI / 2;
+            cove.position.set(0, 2, -2.5);
+            cove.receiveShadow = true;
+            scene.add(cove);
+        }
+
+        // Vật liệu thạch cao trắng cổ điển
+        function getPlasterMaterial() {
+            return new THREE.MeshStandardMaterial({
+                color: 0xf7f7f5,
+                roughness: 0.65,
+                metalness: 0.02
+            });
+        }
+
+        // Hàm dựng Cột Hy Lạp Ionic chi tiết (Đế giật cấp + Thân cột có rãnh + Đầu cột xoắn ốc)
+        function createGreekColumn(height = 4.5, radius = 0.36, hasVolutes = true) {
+            const group = new THREE.Group();
+            const mat = getPlasterMaterial();
+
+            // 1. Bệ vuông dưới cùng (Plinth)
+            const plinthGeo = new THREE.BoxGeometry(radius * 2.8, 0.22, radius * 2.8);
+            const plinth = new THREE.Mesh(plinthGeo, mat);
+            plinth.position.y = 0.11;
+            plinth.castShadow = true;
+            plinth.receiveShadow = true;
+            group.add(plinth);
+
+            // 2. Các vòng chân đế (Torus Base)
+            const base1 = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.25, radius * 1.35, 0.14, 24), mat);
+            base1.position.y = 0.29;
+            base1.castShadow = true;
+            group.add(base1);
+
+            const base2 = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.05, radius * 1.2, 0.12, 24), mat);
+            base2.position.y = 0.42;
+            base2.castShadow = true;
+            group.add(base2);
+
+            // 3. Thân cột (Shaft) + 16 rãnh dọc (Flutes giả lập bằng các gờ nổi)
+            const shaftHeight = height - 0.95;
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.9, radius, shaftHeight, 24), mat);
+            shaft.position.y = 0.48 + shaftHeight / 2;
+            shaft.castShadow = true;
+            shaft.receiveShadow = true;
+            group.add(shaft);
+
+            // Tạo gờ nổi dọc thân cột để bắt sáng tạo bóng đẹp
+            const fluteCount = 16;
+            const ridgeGeo = new THREE.CylinderGeometry(0.032, 0.038, shaftHeight, 8);
+            for (let i = 0; i < fluteCount; i++) {
+                const angle = (i / fluteCount) * Math.PI * 2;
+                const ridge = new THREE.Mesh(ridgeGeo, mat);
+                const rDist = radius * 0.93;
+                ridge.position.set(
+                    Math.cos(angle) * rDist,
+                    0.48 + shaftHeight / 2,
+                    Math.sin(angle) * rDist
+                );
+                ridge.castShadow = true;
+                ridge.receiveShadow = true;
+                group.add(ridge);
+            }
+
+            // 4. Đầu cột (Capital)
+            const capY = 0.48 + shaftHeight;
+            const neckRing = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.96, 0.045, 10, 24), mat);
+            neckRing.rotation.x = Math.PI / 2;
+            neckRing.position.y = capY;
+            group.add(neckRing);
+
+            const echinus = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.25, radius * 0.92, 0.2, 24), mat);
+            echinus.position.y = capY + 0.12;
+            echinus.castShadow = true;
+            group.add(echinus);
+
+            // Hai vòng xoắn ốc Ionic (Volutes) đặc trưng như ảnh 2
+            if (hasVolutes) {
+                const voluteMat = mat;
+                const createVoluteSide = (dirX) => {
+                    const volGroup = new THREE.Group();
+                    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, radius * 2.1, 20), voluteMat);
+                    cyl.rotation.x = Math.PI / 2;
+                    volGroup.add(cyl);
+
+                    // Đường xoắn nổi ở mặt trước và mặt sau
+                    const swirlF = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.032, 10, 20), voluteMat);
+                    swirlF.position.z = radius * 1.04;
+                    volGroup.add(swirlF);
+
+                    const swirlFInner = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.022, 8, 16), voluteMat);
+                    swirlFInner.position.z = radius * 1.06;
+                    volGroup.add(swirlFInner);
+
+                    const swirlB = swirlF.clone();
+                    swirlB.position.z = -radius * 1.04;
+                    volGroup.add(swirlB);
+
+                    volGroup.position.set(dirX * radius * 1.08, capY + 0.14, 0);
+                    return volGroup;
+                };
+                group.add(createVoluteSide(-1));
+                group.add(createVoluteSide(1));
+            }
+
+            // Mặt bệ trên cùng (Abacus)
+            const abacus = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.9, 0.16, radius * 2.6), mat);
+            abacus.position.y = capY + 0.34;
+            abacus.castShadow = true;
+            abacus.receiveShadow = true;
+            group.add(abacus);
+
+            return group;
+        }
+
+        // Dựng Bệ Lò Sưởi Cổ Điển (Fireplace Mantel) trung tâm như ảnh 1
+        function createFireplaceMantel() {
+            const group = new THREE.Group();
+            const mat = getPlasterMaterial();
+
+            // Hai trụ bên
+            const legGeo = new THREE.BoxGeometry(0.65, 2.2, 0.75);
+            const leftLeg = new THREE.Mesh(legGeo, mat);
+            leftLeg.position.set(-1.35, 1.1, 0);
+            leftLeg.castShadow = true;
+            leftLeg.receiveShadow = true;
+            group.add(leftLeg);
+
+            const rightLeg = new THREE.Mesh(legGeo, mat);
+            rightLeg.position.set(1.35, 1.1, 0);
+            rightLeg.castShadow = true;
+            rightLeg.receiveShadow = true;
+            group.add(rightLeg);
+
+            // Thanh ngang trên (Frieze)
+            const frieze = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.55, 0.72), mat);
+            frieze.position.set(0, 2.45, 0);
+            frieze.castShadow = true;
+            frieze.receiveShadow = true;
+            group.add(frieze);
+
+            // Mặt bàn bệ trên cùng (Mantel Shelf)
+            const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.92), mat);
+            shelf.position.set(0, 2.8, 0);
+            shelf.castShadow = true;
+            shelf.receiveShadow = true;
+            group.add(shelf);
+
+            // Phần tối phía trong lò sưởi
+            const inner = new THREE.Mesh(new THREE.BoxGeometry(2.05, 2.1, 0.2), new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.9 }));
+            inner.position.set(0, 1.05, -0.2);
+            group.add(inner);
+
+            // Phào chỉ trang trí mặt trước
+            const molding = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 0.1), mat);
+            molding.position.set(0, 2.45, 0.36);
+            group.add(molding);
+
+            return group;
+        }
+
+        // Dựng Ghế Bar chân vàng nệm kem (giống ảnh 1)
+        function createGoldBarStool() {
+            const group = new THREE.Group();
+            const goldMat = new THREE.MeshStandardMaterial({
+                color: 0xd4af37,
+                metalness: 0.85,
+                roughness: 0.22
+            });
+            const cushionMat = new THREE.MeshStandardMaterial({
+                color: 0xf8f5ee,
+                roughness: 0.8
+            });
+
+            // Đế tròn vàng
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 0.08, 24), goldMat);
+            base.position.y = 0.04;
+            base.castShadow = true;
+            group.add(base);
+
+            // Trụ nâng vàng
+            const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.55, 16), goldMat);
+            stem.position.y = 0.82;
+            stem.castShadow = true;
+            group.add(stem);
+
+            // Chỗ để chân
+            const footRest = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.025, 10, 24), goldMat);
+            footRest.rotation.x = Math.PI / 2;
+            footRest.position.y = 0.55;
+            group.add(footRest);
+
+            // Mặt nệm ngồi
+            const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.42, 0.18, 24), cushionMat);
+            seat.position.y = 1.62;
+            seat.castShadow = true;
+            group.add(seat);
+
+            // Tựa lưng thấp cong nhẹ
+            const back = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.45, 24, 1, true, Math.PI * 0.7, Math.PI * 0.6), cushionMat);
+            back.position.set(0, 1.9, 0);
+            back.material.side = THREE.DoubleSide;
+            group.add(back);
+
+            return group;
+        }
+
+        // Lồng đèn sắt đen đặt trên cột trái (giống ảnh 1)
+        function createBlackLantern() {
+            const group = new THREE.Group();
+            const blackMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.4, metalness: 0.6 });
+            
+            // Đế
+            const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.42), blackMat);
+            base.position.y = 0.04;
+            group.add(base);
+
+            // 4 thanh góc
+            const postGeo = new THREE.BoxGeometry(0.03, 0.58, 0.03);
+            [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]].forEach(p => {
+                const post = new THREE.Mesh(postGeo, blackMat);
+                post.position.set(p[0], 0.35, p[1]);
+                group.add(post);
+            });
+
+            // Nóc chóp
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.25, 4), blackMat);
+            roof.rotation.y = Math.PI / 4;
+            roof.position.y = 0.75;
+            group.add(roof);
+
+            // Ngọn nến phát sáng ấm bên trong
+            const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.24, 12), new THREE.MeshBasicMaterial({ color: 0xfff3d1 }));
+            candle.position.y = 0.2;
+            group.add(candle);
+
+            const lanternLight = new THREE.PointLight(0xffcf7a, 0.6, 3.5);
+            lanternLight.position.y = 0.28;
+            group.add(lanternLight);
+
+            return group;
+        }
+
+        // Bó hoa / Chậu hoa trang trí (phối trắng - vàng hoặc xanh pastel)
+        function createFlowerCluster(palette = 'warm') {
+            const group = new THREE.Group();
+            const colors = palette === 'warm' 
+                ? [0xffffff, 0xfef08a, 0xfde047, 0xfbcfe8, 0x86efac] 
+                : [0xffffff, 0xbae6fd, 0x7dd3fc, 0x38bdf8, 0x86efac];
+
+            // Bình / chậu
+            const pot = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.24, 0.16, 0.3, 16),
+                new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
+            );
+            pot.position.y = 0.15;
+            group.add(pot);
+
+            // Cụm bông hoa tròn nhiều màu
+            for (let i = 0; i < 24; i++) {
+                const flowerColor = colors[i % colors.length];
+                const isLeaf = i % 5 === 4;
+                const r = isLeaf ? 0.09 : (Math.random() * 0.06 + 0.065);
+                const sphere = new THREE.Mesh(
+                    new THREE.DodecahedronGeometry(r, 0),
+                    new THREE.MeshStandardMaterial({ color: flowerColor, roughness: 0.6 })
+                );
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * 0.28;
+                sphere.position.set(
+                    Math.cos(angle) * dist,
+                    0.34 + Math.random() * 0.22,
+                    Math.sin(angle) * dist
+                );
+                group.add(sphere);
+            }
+            return group;
+        }
+
+        // Lồng chim trắng nghệ thuật (giống ảnh 2)
+        function createBirdCage() {
+            const group = new THREE.Group();
+            const whiteWire = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.2 });
+
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.06, 16), whiteWire);
+            group.add(base);
+
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.015, 8, 24), whiteWire);
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 0.55;
+            group.add(ring);
+
+            for (let i = 0; i < 8; i++) {
+                const angle = (i / 8) * Math.PI * 2;
+                const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 6), whiteWire);
+                bar.position.set(Math.cos(angle) * 0.3, 0.28, Math.sin(angle) * 0.3);
+                group.add(bar);
+            }
+
+            const dome = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                wireframe: true
+            }));
+            dome.position.y = 0.55;
+            group.add(dome);
+
+            return group;
+        }
+
+        // Khung vòm sắt trắng kèm dây hoa xanh (phía bên phải giống ảnh 2)
+        function createArchStand() {
+            const group = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.5, metalness: 0.1 });
+
+            // Hai cột vòm mảnh
+            const postGeo = new THREE.CylinderGeometry(0.035, 0.035, 4.2, 8);
+            const left = new THREE.Mesh(postGeo, mat);
+            left.position.set(-0.9, 2.1, 0);
+            group.add(left);
+
+            const right = new THREE.Mesh(postGeo, mat);
+            right.position.set(0.9, 2.1, 0);
+            group.add(right);
+
+            // Đỉnh vòm bán nguyệt
+            const arch = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.035, 10, 24, Math.PI), mat);
+            arch.position.set(0, 4.2, 0);
+            group.add(arch);
+
+            // Điểm xuyết hoa xanh leo quanh vòm
+            const blueMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.6 });
+            const leafMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.7 });
+            for (let i = 0; i < 18; i++) {
+                const isFlower = i % 2 === 0;
+                const dot = new THREE.Mesh(new THREE.DodecahedronGeometry(isFlower ? 0.1 : 0.08, 0), isFlower ? blueMat : leafMat);
+                const t = i / 17;
+                if (t < 0.5) {
+                    dot.position.set(-0.9 + Math.sin(t * 10) * 0.1, t * 8, 0.08);
+                } else {
+                    const ang = (t - 0.5) * Math.PI * 2;
+                    dot.position.set(Math.cos(ang) * 0.9, 4.2 + Math.sin(ang) * 0.9, 0.08);
+                }
+                group.add(dot);
+            }
+            return group;
+        }
+
+        // Bố trí toàn bộ các cột Hy Lạp và đạo cụ theo layout chuẩn của 2 ảnh
+        function buildPropsAndColumns() {
+            // 1. Bệ lò sưởi trung tâm
+            const mantel = createFireplaceMantel();
+            mantel.position.set(0, 0, -2.8);
+            scene.add(mantel);
+
+            // Chậu hoa hồng-trắng nhỏ đặt trên bệ lò sưởi
+            const mantelFlower = createFlowerCluster('warm');
+            mantelFlower.scale.set(0.85, 0.85, 0.85);
+            mantelFlower.position.set(0.65, 2.88, -2.7);
+            scene.add(mantelFlower);
+
+            // 2. Các Cột Hy Lạp cao phía sau (đối xứng tạo chiều sâu hoành tráng)
+            const colBackLeft = createGreekColumn(5.1, 0.38, true);
+            colBackLeft.position.set(-2.6, 0, -2.9);
+            scene.add(colBackLeft);
+
+            const colBackRight = createGreekColumn(5.1, 0.38, true);
+            colBackRight.position.set(2.6, 0, -2.9);
+            scene.add(colBackRight);
+
+            // Cột lớn ngoài cùng bên trái (cao vừa để đặt lồng đèn như ảnh 1)
+            const colLeftOuter = createGreekColumn(4.0, 0.44, true);
+            colLeftOuter.position.set(-4.6, 0, -1.6);
+            scene.add(colLeftOuter);
+
+            // Lồng đèn sắt đen đặt trên đỉnh cột trái ngoài
+            const lantern = createBlackLantern();
+            lantern.position.set(-4.6, 4.02, -1.6);
+            scene.add(lantern);
+
+            // Cột bên phải ngoài cùng (đặt cụm hoa vàng trắng như ảnh 1)
+            const colRightOuter = createGreekColumn(3.7, 0.42, true);
+            colRightOuter.position.set(4.5, 0, -1.5);
+            scene.add(colRightOuter);
+
+            const flowerRight1 = createFlowerCluster('warm');
+            flowerRight1.position.set(4.3, 3.72, -1.45);
+            scene.add(flowerRight1);
+
+            const flowerRight2 = createFlowerCluster('cool');
+            flowerRight2.scale.set(0.9, 0.9, 0.9);
+            flowerRight2.position.set(4.78, 3.72, -1.55);
+            scene.add(flowerRight2);
+
+            // 3. Cột thấp trang trí phía tiền cảnh bên phải (như ảnh 2)
+            const colFrontRight = createGreekColumn(2.1, 0.34, true);
+            colFrontRight.position.set(3.8, 0, 1.4);
+            scene.add(colFrontRight);
+
+            // 4. Lồng chim trắng đặt trên đỉnh cột sau phải (như ảnh 2)
+            const birdCage = createBirdCage();
+            birdCage.position.set(2.6, 5.12, -2.9);
+            scene.add(birdCage);
+
+            // 5. Vòm hoa xanh trắng đặt chếch bên phải phía sau (như ảnh 2)
+            const archStand = createArchStand();
+            archStand.position.set(5.9, 0, -2.5);
+            archStand.rotation.y = -0.35;
+            scene.add(archStand);
+
+            // 6. Hai chiếc ghế bar chân vàng (vị trí ngồi của mẫu trong ảnh 1)
+            const stoolLeft = createGoldBarStool();
+            stoolLeft.position.set(-1.3, 0, 0.2);
+            stoolLeft.rotation.y = 0.25;
+            scene.add(stoolLeft);
+
+            const stoolRight = createGoldBarStool();
+            stoolRight.position.set(1.8, 0, 0.35);
+            stoolRight.rotation.y = -0.25;
+            scene.add(stoolRight);
+        }
+
+        // Thiết lập hệ thống đèn Studio chuyên nghiệp
+        function setupLighting() {
+            // Đèn môi trường dịu nhẹ
+            ambientLight = new THREE.AmbientLight(0xf3f6fa, 0.65);
+            scene.add(ambientLight);
+
+            // Đèn bán cầu (mô phỏng trần studio trắng hắt xuống sàn)
+            hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 0.45);
+            hemiLight.position.set(0, 10, 0);
+            scene.add(hemiLight);
+
+            // Đèn chính (Key Light) tạo khối cho các rãnh cột Hy Lạp
+            keyLight = new THREE.DirectionalLight(0xfffaf0, 0.95);
+            keyLight.position.set(-6, 9, 7);
+            keyLight.castShadow = true;
+            keyLight.shadow.mapSize.width = 2048;
+            keyLight.shadow.mapSize.height = 2048;
+            keyLight.shadow.camera.near = 1;
+            keyLight.shadow.camera.far = 25;
+            const d = 8;
+            keyLight.shadow.camera.left = -d;
+            keyLight.shadow.camera.right = d;
+            keyLight.shadow.camera.top = d;
+            keyLight.shadow.camera.bottom = -d;
+            keyLight.shadow.bias = -0.0005;
+            scene.add(keyLight);
+
+            // Đèn rọi tạo vệt sáng chéo màu cam-vàng ấm trên phông nền (đặc trưng Ảnh 1)
+            warmBackdropSpot = new THREE.SpotLight(0xffb86c, 2.2, 22, Math.PI / 5.5, 0.85, 1.2);
+            warmBackdropSpot.position.set(-5.5, 8.5, 1.0);
+            warmBackdropSpot.target.position.set(1.5, 3.2, -4.5);
+            scene.add(warmBackdropSpot);
+            scene.add(warmBackdropSpot.target);
+
+            // Đèn phụ (Fill Light) bên phải làm mềm bóng tối
+            fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
+            fillLight.position.set(7, 4, 5);
+            scene.add(fillLight);
+
+            // Đèn viền (Rim Light) phía sau tạo hiệu ứng tách nền sắc nét cho cột trắng
+            rimLight = new THREE.DirectionalLight(0xfff3d6, 0.4);
+            rimLight.position.set(0, 6, -6);
+            scene.add(rimLight);
+        }
+
+        // Chuyển đổi các Tông màu ánh sáng
+        function setLightingVibe(mode) {
+            currentVibe = mode;
+            document.querySelectorAll('.btn-vibe').forEach(btn => btn.classList.remove('active'));
+            
+            if (mode === 'warm') {
+                document.getElementById('btn-warm').classList.add('active');
+                ambientLight.color.setHex(0xf3f6fa);
+                keyLight.color.setHex(0xfffaf0);
+                warmBackdropSpot.color.setHex(0xffb86c);
+                fillLight.color.setHex(0xdbeafe);
+                rimLight.color.setHex(0xfff3d6);
+            } else if (mode === 'cool') {
+                document.getElementById('btn-cool').classList.add('active');
+                ambientLight.color.setHex(0xe0f2fe);
+                keyLight.color.setHex(0xf0f9ff);
+                warmBackdropSpot.color.setHex(0x93c5fd);
+                fillLight.color.setHex(0xe0f2fe);
+                rimLight.color.setHex(0xbae6fd);
+            } else if (mode === 'sunset') {
+                document.getElementById('btn-sunset').classList.add('active');
+                ambientLight.color.setHex(0xfff1e6);
+                keyLight.color.setHex(0xffd6a5);
+                warmBackdropSpot.color.setHex(0xff8c42);
+                fillLight.color.setHex(0xcbd5e1);
+                rimLight.color.setHex(0xffd199);
+            }
+            applyLightingTargets();
+        }
+
+        // Chuyển đổi 3 mức độ sáng: Bóng tối / Cân bằng / Chiếu sáng
+        function setLightLevel(level) {
+            currentLevel = level;
+            document.querySelectorAll('.btn-level').forEach(btn => {
+                btn.classList.remove('active', 'bg-slate-800', 'text-white');
+                btn.classList.add('bg-white/60', 'text-slate-700');
+            });
+
+            const activeBtn = document.getElementById(`btn-level-${level}`);
+            if (activeBtn) {
+                activeBtn.classList.remove('bg-white/60', 'text-slate-700');
+                activeBtn.classList.add('active', 'bg-slate-800', 'text-white');
+            }
+            applyLightingTargets();
+        }
+
+        // Tính toán thông số tương phản cao giống video mẫu
+        function applyLightingTargets() {
+            const baseBg = currentVibe === 'warm' ? 0xe8ecf0 : (currentVibe === 'cool' ? 0xdfecf5 : 0xeee5dc);
+            const darkBg = currentVibe === 'warm' ? 0x090b0f : (currentVibe === 'cool' ? 0x050a12 : 0x0e0806);
+            const medBg  = currentVibe === 'warm' ? 0x6b7280 : (currentVibe === 'cool' ? 0x5c768f : 0x7a685b);
+
+            if (currentLevel === 'dark') {
+                // Tương phản cực mạnh như đầu video: nền đen sâu, tắt fill, giữ rim & spot sắc nét
+                targetLighting.bgColor.setHex(darkBg);
+                targetLighting.ambientIntensity = 0.02;
+                targetLighting.hemiIntensity = 0.03;
+                targetLighting.keyIntensity = 0.08;
+                targetLighting.spotIntensity = 2.1; // Vệt sáng chéo cắt nổi bật trên nền tối
+                targetLighting.fillIntensity = 0.0;
+                targetLighting.rimIntensity = 1.65; // Đèn viền sáng gắt tạo khối cho cột trắng
+                targetLighting.exposure = 0.68;
+            } else if (currentLevel === 'medium') {
+                // Cân bằng dịu nhẹ, có chiều sâu
+                targetLighting.bgColor.setHex(medBg);
+                targetLighting.ambientIntensity = 0.28;
+                targetLighting.hemiIntensity = 0.22;
+                targetLighting.keyIntensity = 0.58;
+                targetLighting.spotIntensity = 1.85;
+                targetLighting.fillIntensity = 0.22;
+                targetLighting.rimIntensity = 0.85;
+                targetLighting.exposure = 0.90;
+            } else { // 'bright'
+                // Bừng sáng toàn bộ studio như đoạn cao trào video
+                targetLighting.bgColor.setHex(baseBg);
+                targetLighting.ambientIntensity = currentVibe === 'cool' ? 0.82 : (currentVibe === 'sunset' ? 0.6 : 0.72);
+                targetLighting.hemiIntensity = 0.55;
+                targetLighting.keyIntensity = currentVibe === 'sunset' ? 1.45 : 1.15;
+                targetLighting.spotIntensity = currentVibe === 'sunset' ? 3.6 : 2.8;
+                targetLighting.fillIntensity = currentVibe === 'cool' ? 0.65 : 0.5;
+                targetLighting.rimIntensity = 0.5;
+                targetLighting.exposure = 1.16;
+            }
+        }
+
+        function setupUIEvents() {
+            document.getElementById('btn-warm').addEventListener('click', () => setLightingVibe('warm'));
+            document.getElementById('btn-cool').addEventListener('click', () => setLightingVibe('cool'));
+            document.getElementById('btn-sunset').addEventListener('click', () => setLightingVibe('sunset'));
+
+            document.getElementById('btn-level-dark').addEventListener('click', () => setLightLevel('dark'));
+            document.getElementById('btn-level-medium').addEventListener('click', () => setLightLevel('medium'));
+            document.getElementById('btn-level-bright').addEventListener('click', () => setLightLevel('bright'));
+
+            const autoBtn = document.getElementById('btn-auto-cycle');
+            autoBtn.addEventListener('click', () => {
+                isAutoCycling = !isAutoCycling;
+                autoBtn.textContent = isAutoCycling ? 'Tự động chuyển: Bật' : 'Tự động chuyển: Tắt';
+                autoBtn.classList.toggle('bg-amber-400', isAutoCycling);
+                autoBtn.classList.toggle('text-slate-900', isAutoCycling);
+                autoCycleTimer = 0;
+            });
+
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                camera.position.set(0, 3.2, 11.5);
+                controls.target.set(0, 2.2, 0);
+                controls.update();
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Chuyển đổi tự động nếu bật Auto Cycle
+            if (isAutoCycling) {
+                autoCycleTimer += 0.016;
+                if (autoCycleTimer > 2.6) {
+                    autoCycleTimer = 0;
+                    const nextMap = { 'dark': 'medium', 'medium': 'bright', 'bright': 'dark' };
+                    setLightLevel(nextMap[currentLevel]);
+                }
+            }
+
+            // Nội suy (Lerp) mượt mà cường độ ánh sáng & màu nền
+            const lerpFactor = 0.06;
+            scene.background.lerp(targetLighting.bgColor, lerpFactor);
+            scene.fog.color.lerp(targetLighting.bgColor, lerpFactor);
+            ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetLighting.ambientIntensity, lerpFactor);
+            hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, targetLighting.hemiIntensity, lerpFactor);
+            keyLight.intensity = THREE.MathUtils.lerp(keyLight.intensity, targetLighting.keyIntensity, lerpFactor);
+            warmBackdropSpot.intensity = THREE.MathUtils.lerp(warmBackdropSpot.intensity, targetLighting.spotIntensity, lerpFactor);
+            fillLight.intensity = THREE.MathUtils.lerp(fillLight.intensity, targetLighting.fillIntensity, lerpFactor);
+            rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, targetLighting.rimIntensity, lerpFactor);
+            renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetLighting.exposure, lerpFactor);
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>

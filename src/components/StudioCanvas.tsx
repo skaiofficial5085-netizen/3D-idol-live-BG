@@ -14,7 +14,7 @@ interface StudioCanvasProps {
   studioState: LuxuryStudioState;
   onFpsUpdate?: (fps: number | null) => void;
   audioAnalyzer: AudioAnalyzer | null;
-  audioPlaying: boolean;
+  audioListening: boolean;
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
   peakDropTriggerId?: number;
   onPeakDropComplete?: () => void;
@@ -39,7 +39,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   studioState,
   onFpsUpdate,
   audioAnalyzer,
-  audioPlaying,
+  audioListening,
   onAudioAnalysis,
   peakDropTriggerId = 0,
   onPeakDropComplete,
@@ -50,8 +50,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   stateRef.current = studioState;
   const audioAnalyzerRef = useRef(audioAnalyzer);
   audioAnalyzerRef.current = audioAnalyzer;
-  const audioPlayingRef = useRef(audioPlaying);
-  audioPlayingRef.current = audioPlaying;
+  const audioListeningRef = useRef(audioListening);
+  audioListeningRef.current = audioListening;
   const onAudioAnalysisRef = useRef(onAudioAnalysis);
   onAudioAnalysisRef.current = onAudioAnalysis;
   const onPeakDropCompleteRef = useRef(onPeakDropComplete);
@@ -76,8 +76,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   }, [peakDropTriggerId]);
 
   useEffect(() => {
-    if (audioPlaying) scheduleRenderRef.current?.();
-  }, [audioPlaying]);
+    if (audioListening) scheduleRenderRef.current?.();
+  }, [audioListening]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -255,18 +255,21 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       let keepAnimating = false;
       const currentState = stateRef.current;
-      const isAudioPlaying = audioPlayingRef.current;
+      const isAudioListening = audioListeningRef.current;
+      // Read the latest frame produced by the analyzer's independent pump.
+      // This does not run DSP, so rendering/visibility cannot stall analysis
+      // and can never process the same audio twice.
       const audioFrame = audioAnalyzerRef.current?.sample(nowFrame) ?? null;
       lightingManager.setAudioAnalysis(
         audioFrame,
-        Boolean(currentState.audioSyncOn && isAudioPlaying),
+        Boolean(currentState.audioSyncOn && isAudioListening),
         currentState.audioSensitivity,
         currentState.audioSmoothing,
         currentState.fadeDurationMs,
         nowFrame,
         currentState.audioProfile
       );
-      if (audioFrame && nowFrame - lastAudioUiUpdate >= 100) {
+      if (audioFrame && isAudioListening && nowFrame - lastAudioUiUpdate >= 100) {
         onAudioAnalysisRef.current({
           ...audioFrame,
           channelLevels: { ...lightingManager.getAudioChannelLevels() },
@@ -293,7 +296,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       keepAnimating =
         lightingManager.update(delta, (nowFrame - animationStartTime) / 1000) ||
         cameraZoomAnimating ||
-        isAudioPlaying;
+        isAudioListening;
 
       if (composer && bloomPass) {
         bloomPass.strength = 0.045 + lightingManager.getBloomPulse() * 0.085;

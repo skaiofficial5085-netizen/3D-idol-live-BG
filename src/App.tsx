@@ -40,7 +40,8 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   shadowsEnabled: true,
   lightBeamsOn: false,
   autoCycleOn: false,
-  audioSyncOn: false,
+  // Always-On Audio Reactive Lighting: fixed ON, no manual disable toggle.
+  audioSyncOn: true,
   audioSensitivity: 1,
   audioSmoothing: 58,
   audioProfile: createDefaultAudioProfile('luxuryBright'),
@@ -61,6 +62,10 @@ const AUTO_LIGHTING_SEQUENCE: Pick<LuxuryStudioState, 'vibe' | 'level'>[] = [
   { vibe: 'cool', level: 'dark' },
   { vibe: 'sunset', level: 'medium' },
 ];
+
+// Automatic level changes (drop-jump / calm restore) stay at least 1800–2500ms
+// apart; LightingManager always blends them with a continuous lerp transition.
+const AUTO_LEVEL_COOLDOWN_MS = 2000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -185,7 +190,8 @@ function loadPersistedStudioState(): LuxuryStudioState {
     shadowsEnabled: readBoolean('shadowsEnabled', INITIAL_STUDIO_STATE.shadowsEnabled),
     lightBeamsOn: readBoolean('lightBeamsOn', INITIAL_STUDIO_STATE.lightBeamsOn),
     autoCycleOn: readBoolean('autoCycleOn', INITIAL_STUDIO_STATE.autoCycleOn),
-    audioSyncOn: readBoolean('audioSyncOn', INITIAL_STUDIO_STATE.audioSyncOn),
+    // Always-On: ignore any legacy persisted `audioSyncOn: false`.
+    audioSyncOn: true,
     audioSensitivity: readNumber(
       'audioSensitivity',
       INITIAL_STUDIO_STATE.audioSensitivity,
@@ -262,6 +268,7 @@ export default function App() {
   const [showRestoreHint, setShowRestoreHint] = useState(false);
   const [audioAnalyzer, setAudioAnalyzer] = useState<AudioAnalyzer | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioListening, setAudioListening] = useState(false);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioAnalysisFrame | null>(null);
   const [peakDropTriggerId, setPeakDropTriggerId] = useState(0);
 
@@ -290,7 +297,7 @@ export default function App() {
 
   const autoJumpActive =
     studioState.audioSyncOn &&
-    audioPlaying &&
+    audioListening &&
     (studioState.audioProfile.preset === 'cinematicContrast' ||
       studioState.audioProfile.preset === 'stageGroove');
 
@@ -392,11 +399,17 @@ export default function App() {
         }
       }
 
-      // Drop-ONLY Cường độ tổng auto-jump: jump to 'bright' on Drop, restore manual level after Drop
+      // Drop-ONLY Cường độ tổng auto-jump: jump to 'bright' on Drop, restore manual level after Drop.
+      // Automatic level changes keep a >= 1800–2500ms cooldown and are blended by
+      // LightingManager's continuous lerp transition (never a hard switch).
       const isDropNow = analysis.phase === 'drop' || analysis.energy >= 0.72;
       const isCalmAgain = analysis.phase !== 'drop' && analysis.energy < 0.62;
 
-      if (isDropNow && !dropLevelActiveRef.current && now - lastLevelJumpRef.current >= 800) {
+      if (
+        isDropNow &&
+        !dropLevelActiveRef.current &&
+        now - lastLevelJumpRef.current >= AUTO_LEVEL_COOLDOWN_MS
+      ) {
         if (manualSnapshotRef.current) {
           manualSnapshotRef.current.level = current.level;
         }
@@ -407,7 +420,7 @@ export default function App() {
       } else if (
         isCalmAgain &&
         dropLevelActiveRef.current &&
-        now - lastLevelJumpRef.current >= 900
+        now - lastLevelJumpRef.current >= AUTO_LEVEL_COOLDOWN_MS
       ) {
         dropLevelActiveRef.current = false;
         lastLevelJumpRef.current = now;
@@ -495,6 +508,32 @@ export default function App() {
     };
   }, []);
 
+  // Keep lighting-sync permanently enabled (Always-On Audio Reactive Lighting).
+  useEffect(() => {
+    if (!studioState.audioSyncOn) {
+      setStudioState((prev) => (prev.audioSyncOn ? prev : { ...prev, audioSyncOn: true }));
+    }
+  }, [studioState.audioSyncOn]);
+
+  // Mirror the listener's active-source state so preset auto-modes and the
+  // canvas wake for ANY live source (Tracks, Tab/System, input, mic).
+  useEffect(() => {
+    if (!audioAnalyzer) {
+      setAudioListening(false);
+      return;
+    }
+    const sync = () => {
+      setAudioListening(audioAnalyzer.getListenerSnapshot().isListening);
+    };
+    sync();
+    return audioAnalyzer.subscribeListener(sync);
+  }, [audioAnalyzer]);
+
+  // No live source -> clear telemetry so the UI never shows stale levels.
+  useEffect(() => {
+    if (!audioListening) setAudioAnalysis(null);
+  }, [audioListening]);
+
   useEffect(() => {
     if (!studioState.autoCycleOn) return;
 
@@ -564,7 +603,7 @@ export default function App() {
             fps={fps}
             audioAnalyzer={audioAnalyzer}
             audioAnalysis={audioAnalysis}
-            audioPlaying={audioPlaying}
+            audioListening={audioListening}
             onAudioAnalysis={handleAudioAnalysis}
             onAudioPlaybackChange={handleAudioPlaybackChange}
             onRequestClose={() => setControlsVisible(false)}
@@ -584,7 +623,7 @@ export default function App() {
             studioState={studioState}
             onFpsUpdate={setFps}
             audioAnalyzer={audioAnalyzer}
-            audioPlaying={audioPlaying}
+            audioListening={audioListening}
             onAudioAnalysis={handleAudioAnalysis}
             peakDropTriggerId={peakDropTriggerId}
             onPeakDropComplete={handlePeakDropComplete}

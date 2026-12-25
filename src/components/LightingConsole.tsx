@@ -42,7 +42,7 @@ interface LightingConsoleProps {
   fps: number | null;
   audioAnalyzer: AudioAnalyzer | null;
   audioAnalysis: AudioAnalysisFrame | null;
-  audioPlaying: boolean;
+  audioListening: boolean;
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
   onAudioPlaybackChange: (playing: boolean) => void;
   onRequestClose: () => void;
@@ -165,7 +165,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   fps,
   audioAnalyzer,
   audioAnalysis,
-  audioPlaying,
+  audioListening,
   onAudioAnalysis,
   onAudioPlaybackChange,
   onRequestClose,
@@ -253,12 +253,12 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
 
   const autoJumpActive =
     state.audioSyncOn &&
-    audioPlaying &&
+    audioListening &&
     (state.audioProfile.preset === 'cinematicContrast' ||
       state.audioProfile.preset === 'stageGroove');
   const dropLevelAutoActive =
     state.audioSyncOn &&
-    audioPlaying &&
+    audioListening &&
     state.audioProfile.preset === 'stageGroove';
 
   const toggleLight = (key: keyof LuxuryStudioState) => {

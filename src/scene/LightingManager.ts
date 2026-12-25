@@ -351,6 +351,62 @@ const LEVEL_BACKGROUND: Record<LightingVibe, Record<LightLevel, number>> = {
   sunset: { dark: 0x20110a, medium: 0x543f32, bright: 0xf8ede2 },
 };
 
+interface AmbientBreathTuning {
+  /** Seconds for a ~63% rise toward a brighter target (90% ≈ 2.3 × tau). */
+  attackTau: number;
+  /** Seconds for a ~63% fall toward a darker target (90% ≈ 2.3 × tau). */
+  releaseTau: number;
+  /** Deepest relative dip from smoothed bass (0.30 = floor 70%). */
+  maxBassDrop: number;
+  /** Gentle brightening from smoothed melodic energy / chorus. */
+  melodyLift: number;
+  /** Slow sine breathing amplitude for Ambient/Hemisphere intensity. */
+  breathWaveAmp: number;
+  /** Slow sine breathing amplitude for FogExp2 density (0.03–0.05). */
+  fogBreathAmp: number;
+  /** Gentle relative breathing amplitude for toneMappingExposure. */
+  exposureBreath: number;
+  /** Maximum colour sway for scene.background / fog.color. */
+  colorSway: number;
+  minMultiplier: number;
+  maxMultiplier: number;
+  /** Base angular speed of the breathing wave when tempo is unavailable. */
+  breathRate: number;
+}
+
+// Ambient environment breathing for the two beat modes. The spot fixtures
+// (Key, Rim, Backdrop, …) are deliberately untouched by this tuning.
+const AMBIENT_BREATH_TUNING: Record<'soft' | 'flex', AmbientBreathTuning> = {
+  // Êm dịu: 800–1200ms attack, 1500–2400ms release, ±10–15%, bass floor ≈ 70%.
+  soft: {
+    attackTau: 0.45,
+    releaseTau: 0.85,
+    maxBassDrop: 0.3,
+    melodyLift: 0.1,
+    breathWaveAmp: 0.05,
+    fogBreathAmp: 0.04,
+    exposureBreath: 0.014,
+    colorSway: 0.14,
+    minMultiplier: 0.7,
+    maxMultiplier: 1.14,
+    breathRate: 0.62,
+  },
+  // Linh hoạt: 400–650ms attack, 900–1400ms release, bass dip up to ~34%.
+  flex: {
+    attackTau: 0.24,
+    releaseTau: 0.52,
+    maxBassDrop: 0.34,
+    melodyLift: 0.1,
+    breathWaveAmp: 0.05,
+    fogBreathAmp: 0.05,
+    exposureBreath: 0.02,
+    colorSway: 0.18,
+    minMultiplier: 0.66,
+    maxMultiplier: 1.14,
+    breathRate: 1.05,
+  },
+};
+
 const GROUP_ON: Record<FixtureGroup, keyof LuxuryStudioState> = {
   key: 'keyLightOn',
   corner: 'leftCornerLightOn',
@@ -487,13 +543,29 @@ export class LightingManager {
   private audioFrame: AudioAnalysisFrame | null = null;
   private readonly audioFrameSnapshot: AudioAnalysisFrame = {
     rms: 0,
+    rmsEnvelope: 0,
+    peak: 0,
+    peakHold: 0,
+    peakTransient: 0,
     bass: 0,
     mid: 0,
     treble: 0,
+    spectralCentroid: 0,
+    spectralCentroidHz: 0,
+    spectralFlux: 0,
+    spectralRolloff: 0,
+    spectralRolloffHz: 0,
+    zeroCrossingRate: 0,
+    onset: false,
+    onsetStrength: 0,
     beat: false,
     beatStrength: 0,
+    beatConfidence: 0,
     beatCount: 0,
+    beatPhase: 0,
+    beatIntervalMs: null,
     bpm: null,
+    bpmConfidence: 0,
     energy: 0,
     phase: 'intro',
   };
@@ -505,8 +577,25 @@ export class LightingManager {
   private audioBlendTarget = 0;
   private audioBlendStartTime = 0;
   private audioBlendDurationMs = 1500;
+  private audioPeakAccent = 0;
+  private audioCentroidSmooth = 0.5;
+  private audioRolloffSmooth = 0.5;
+  private audioZcrSmooth = 0;
+  /** Continuous 0..1 colour-cycle position for the gentle backdrop RGB blink. */
+  private audioBackdropRgbPhase = 0;
+  private readonly audioBackdropRgbColor = new THREE.Color(1, 1, 1);
   private audioBeatPulse = 0;
   private audioBeatPeak = 0;
+  // Refined ambient breathing state (Êm dịu / Linh hoạt audio modes).
+  // Pre-allocated scalars and colours only: no allocations inside the frame loop.
+  private audioAmbientBass = 0;
+  private audioAmbientEnergy = 0;
+  private audioAmbientMul = 1;
+  private audioAmbientBreathPhase = 0;
+  private audioAmbientColorMix = 0;
+  private readonly audioAmbientTintColor = new THREE.Color();
+  private readonly audioAmbientTintScaled = new THREE.Color();
+  private readonly audioAmbientBaseColor = new THREE.Color();
   private audioBeatStartTime = 0;
   private audioBeatDurationMs = 500;
   private audioAimStartTime = 0;
@@ -1266,13 +1355,29 @@ export class LightingManager {
     this.audioActive = shouldBeActive;
     if (shouldBeActive && frame) {
       this.audioFrameSnapshot.rms = frame.rms;
+      this.audioFrameSnapshot.rmsEnvelope = frame.rmsEnvelope;
+      this.audioFrameSnapshot.peak = frame.peak;
+      this.audioFrameSnapshot.peakHold = frame.peakHold;
+      this.audioFrameSnapshot.peakTransient = frame.peakTransient;
       this.audioFrameSnapshot.bass = frame.bass;
       this.audioFrameSnapshot.mid = frame.mid;
       this.audioFrameSnapshot.treble = frame.treble;
+      this.audioFrameSnapshot.spectralCentroid = frame.spectralCentroid;
+      this.audioFrameSnapshot.spectralCentroidHz = frame.spectralCentroidHz;
+      this.audioFrameSnapshot.spectralFlux = frame.spectralFlux;
+      this.audioFrameSnapshot.spectralRolloff = frame.spectralRolloff;
+      this.audioFrameSnapshot.spectralRolloffHz = frame.spectralRolloffHz;
+      this.audioFrameSnapshot.zeroCrossingRate = frame.zeroCrossingRate;
+      this.audioFrameSnapshot.onset = frame.onset;
+      this.audioFrameSnapshot.onsetStrength = frame.onsetStrength;
       this.audioFrameSnapshot.beat = frame.beat;
       this.audioFrameSnapshot.beatStrength = frame.beatStrength;
+      this.audioFrameSnapshot.beatConfidence = frame.beatConfidence;
       this.audioFrameSnapshot.beatCount = frame.beatCount;
+      this.audioFrameSnapshot.beatPhase = frame.beatPhase;
+      this.audioFrameSnapshot.beatIntervalMs = frame.beatIntervalMs;
       this.audioFrameSnapshot.bpm = frame.bpm;
+      this.audioFrameSnapshot.bpmConfidence = frame.bpmConfidence;
       this.audioFrameSnapshot.energy = frame.energy;
       this.audioFrameSnapshot.phase = frame.phase;
       this.audioFrame = this.audioFrameSnapshot;
@@ -1280,13 +1385,27 @@ export class LightingManager {
     this.audioSensitivity = THREE.MathUtils.clamp(sensitivity, 0.5, 2.5);
     this.audioSmoothing = THREE.MathUtils.clamp(smoothing, 0, 100);
 
+    const beatConfidence = frame ? THREE.MathUtils.clamp(frame.beatConfidence, 0, 1) : 0;
     if (
       shouldBeActive &&
       frame?.beat &&
+      beatConfidence >= 0.2 &&
       frame.beatCount !== this.lastAudioBeatCount
     ) {
       this.lastAudioBeatCount = frame.beatCount;
-      this.audioBeatPeak = 0.55 + frame.beatStrength * 0.45;
+      // Beat Strength: 0 = no beat accent, 1 = neutral, 2 = weighted stronger.
+      const beatResponse = THREE.MathUtils.clamp(
+        this.audioProfile.atmosphere.beatStrength,
+        0,
+        2
+      );
+      const weightedBeatStrength = THREE.MathUtils.clamp(
+        frame.beatStrength * (0.6 + 0.4 * beatConfidence) * beatResponse,
+        0,
+        1
+      );
+      this.audioBeatPeak =
+        (0.45 + weightedBeatStrength * 0.55) * Math.min(1, beatResponse);
       this.audioBeatStartTime = nowMs;
       this.audioBeatDurationMs = this.getAudioFadeDuration(frame.bpm, fadeDurationMs);
       this.recentBeatTimesMs[this.recentBeatCursor] = nowMs;
@@ -1294,7 +1413,7 @@ export class LightingManager {
 
       // Corner Accent Beat Envelope: strictly bounded within ±25% (0.75x - 1.25x) in all 3 modes
       const cornerDir = frame.beatCount % 2 === 0 ? 1 : -1;
-      const strength = 0.6 + 0.4 * THREE.MathUtils.clamp(frame.beatStrength, 0, 1);
+      const strength = 0.6 + 0.4 * weightedBeatStrength;
       this.cornerBeatPeakOffset = cornerDir * 0.25 * strength;
       this.cornerBeatPulseStartMs = nowMs;
       this.cornerBeatPulseDurationMs = THREE.MathUtils.clamp(
@@ -1430,6 +1549,16 @@ export class LightingManager {
       );
       this.cornerBeatPeakOffset = 0;
       this.cornerBeatMul = 1;
+      this.audioPeakAccent = 0;
+      this.audioCentroidSmooth = 0.5;
+      this.audioRolloffSmooth = 0.5;
+      this.audioZcrSmooth = 0;
+      this.audioBackdropRgbPhase = 0;
+      this.audioAmbientBass = 0;
+      this.audioAmbientEnergy = 0;
+      this.audioAmbientMul = 1;
+      this.audioAmbientBreathPhase = 0;
+      this.audioAmbientColorMix = 0;
       this.recentBeatTimesMs.fill(0);
       for (const id of AUDIO_LIGHT_IDS) this.audioChannelLevels[id] = 0;
       for (const key of CUE_FIXTURE_KEYS) {
@@ -1477,8 +1606,17 @@ export class LightingManager {
     );
     const keyLevel = this.cueSignalLevels.KEY * this.cueStates.KEY.currentInt;
     const sig = (rimPeak + keyLevel) * 0.5;
+    const atmosphere = this.audioProfile.atmosphere;
+    const peakLift = this.audioPeakAccent * atmosphere.peakAccent * 0.22;
+    const sparkleLift =
+      this.audioZcrSmooth *
+      atmosphere.zcrSparkle *
+      0.09 *
+      (0.5 + 0.5 * Math.sin(performance.now() * 0.019));
     return THREE.MathUtils.clamp(
-      beamFactor * 0.2 + (sig * 0.4 + this.audioBeatPulse * 0.25) * this.audioBlend,
+      beamFactor * 0.2 +
+        (sig * 0.4 + this.audioBeatPulse * 0.25 + peakLift + sparkleLift) *
+          this.audioBlend,
       0,
       1
     );
@@ -1566,11 +1704,31 @@ export class LightingManager {
       const opacityCap = this.level === 'dark' ? 0.09 : this.level === 'medium' ? 0.075 : 0.045;
       uniforms.uOpacity.value = Math.min(opacityCap, scatterOpacity);
       uniforms.uTime.value = elapsedSeconds;
+      const rolloffScatter =
+        (this.audioRolloffSmooth - 0.5) * this.audioProfile.atmosphere.rolloffTexture * 0.5;
       uniforms.uScattering.value =
         0.35 +
-        (atmosphereScatter * 0.35 + sig * 0.5 + (cfg?.blurGlow ?? 0.5) * 0.2) *
+        (atmosphereScatter * 0.35 +
+          sig * 0.5 +
+          (cfg?.blurGlow ?? 0.5) * 0.2 +
+          rolloffScatter) *
           blend;
     }
+  }
+
+  /**
+   * Global band response multipliers exposed in Advanced Settings:
+   * 0 = ignore band, 1 = neutral, 2 = double sensitivity for that band.
+   */
+  private getBandResponse(band: 'bass' | 'mid' | 'treble'): number {
+    const atmosphere = this.audioProfile.atmosphere;
+    const value =
+      band === 'bass'
+        ? atmosphere.bassResponse
+        : band === 'mid'
+          ? atmosphere.midResponse
+          : atmosphere.trebleResponse;
+    return THREE.MathUtils.clamp(value, 0, 2);
   }
 
   private getBandSignal(band: AudioBandSource, frame: AudioAnalysisFrame): number {
@@ -1578,19 +1736,40 @@ export class LightingManager {
     let raw = 0;
     switch (band) {
       case 'bass':
-        raw = frame.bass * sens * 1.65;
+        raw = frame.bass * sens * 1.65 * this.getBandResponse('bass');
         break;
       case 'mid':
-        raw = frame.mid * sens * 1.85;
+        raw = frame.mid * sens * 1.85 * this.getBandResponse('mid');
         break;
       case 'treble':
-        raw = frame.treble * sens * 2.1;
+        raw = frame.treble * sens * 2.1 * this.getBandResponse('treble');
         break;
       case 'rms':
         raw = frame.rms * sens * 2.25;
         break;
-      case 'beat':
-        raw = Math.max(this.audioBeatPulse * 1.15, frame.bass * sens * 0.75);
+      case 'beat': {
+        const beatTrust = 0.55 + 0.45 * THREE.MathUtils.clamp(frame.beatConfidence, 0, 1);
+        raw = Math.max(
+          this.audioBeatPulse * 1.15 * beatTrust,
+          frame.bass * sens * 0.6 * this.getBandResponse('bass') +
+            this.audioPeakAccent * 0.14
+        );
+        break;
+      }
+      case 'peak':
+        raw = Math.max(frame.peakTransient, frame.peakHold * 0.28) * sens * 1.9;
+        break;
+      case 'flux':
+        raw = (frame.spectralFlux * 0.62 + frame.onsetStrength * 0.38) * sens * 2.05;
+        break;
+      case 'centroid':
+        raw = frame.spectralCentroid * sens * 1.55;
+        break;
+      case 'rolloff':
+        raw = frame.spectralRolloff * sens * 1.6;
+        break;
+      case 'zcr':
+        raw = frame.zeroCrossingRate * sens * 1.85;
         break;
     }
     return THREE.MathUtils.clamp(raw, 0, 1);
@@ -1721,11 +1900,160 @@ export class LightingManager {
         deltaSeconds
       );
       this.cornerBeatMul = THREE.MathUtils.damp(this.cornerBeatMul, 1, 3.5, deltaSeconds);
+      this.audioPeakAccent = THREE.MathUtils.damp(this.audioPeakAccent, 0, 8, deltaSeconds);
+      this.audioCentroidSmooth = THREE.MathUtils.damp(
+        this.audioCentroidSmooth,
+        0.5,
+        3,
+        deltaSeconds
+      );
+      this.audioRolloffSmooth = THREE.MathUtils.damp(
+        this.audioRolloffSmooth,
+        0.5,
+        3,
+        deltaSeconds
+      );
+      this.audioZcrSmooth = THREE.MathUtils.damp(this.audioZcrSmooth, 0, 6, deltaSeconds);
+      this.audioBackdropRgbPhase = 0;
+      // Let the ambient breathing relax back to neutral while audio fades out.
+      this.audioAmbientBass = THREE.MathUtils.damp(this.audioAmbientBass, 0, 3, deltaSeconds);
+      this.audioAmbientEnergy = THREE.MathUtils.damp(this.audioAmbientEnergy, 0, 2.4, deltaSeconds);
+      this.audioAmbientMul = THREE.MathUtils.damp(this.audioAmbientMul, 1, 2.2, deltaSeconds);
+      this.audioAmbientBreathPhase = 0;
+      this.audioAmbientColorMix = THREE.MathUtils.damp(this.audioAmbientColorMix, 0, 2.4, deltaSeconds);
       return;
     }
 
     const frame = this.audioFrame;
     const sens = this.audioSensitivity;
+
+    // Smooth the newer feature streams once per frame so high-frequency
+    // analysis noise never produces visible stepping in the lighting rig.
+    this.audioPeakAccent = THREE.MathUtils.damp(
+      this.audioPeakAccent,
+      frame.peakTransient,
+      14,
+      deltaSeconds
+    );
+    this.audioCentroidSmooth = THREE.MathUtils.damp(
+      this.audioCentroidSmooth,
+      frame.spectralCentroid,
+      3.4,
+      deltaSeconds
+    );
+    this.audioRolloffSmooth = THREE.MathUtils.damp(
+      this.audioRolloffSmooth,
+      frame.spectralRolloff,
+      3.1,
+      deltaSeconds
+    );
+    this.audioZcrSmooth = THREE.MathUtils.damp(
+      this.audioZcrSmooth,
+      frame.zeroCrossingRate,
+      6.5,
+      deltaSeconds
+    );
+
+    // Gentle backdrop RGB blink: one full red → green → blue cycle per 8 beats
+    // (each colour breathes for ~2 beats), falling back to a slow drift while
+    // the tempo is still unknown.
+    const rgbBeatRate =
+      frame.bpm !== null && frame.bpmConfidence >= 0.35 ? frame.bpm / 60000 : 1.25;
+    this.audioBackdropRgbPhase =
+      (this.audioBackdropRgbPhase + (deltaSeconds * rgbBeatRate) / 8) % 1;
+
+    // Refined ambient breathing for Êm dịu (soft) / Linh hoạt (flex). Envelopes
+    // are delta-time asymmetric EMAs (slow rise / slower release) so ambient
+    // lights, exposure, fog and background never jump on discrete drum hits.
+    const ambientBreathMode = this.getAmbientBreathMode();
+    if (ambientBreathMode !== null) {
+      const tune =
+        ambientBreathMode === 'soft' ? AMBIENT_BREATH_TUNING.soft : AMBIENT_BREATH_TUNING.flex;
+
+      // Pre-smooth bass & melodic energy to strip frame-level jitter; the main
+      // attack/release shaping happens on the final ambient multiplier below.
+      const bassRaw = THREE.MathUtils.clamp(
+        frame.bass * sens * 1.65 * this.getBandResponse('bass'),
+        0,
+        1
+      );
+      const bassTau = bassRaw > this.audioAmbientBass ? 0.16 : 0.28;
+      this.audioAmbientBass = THREE.MathUtils.damp(
+        this.audioAmbientBass,
+        bassRaw,
+        1 / bassTau,
+        deltaSeconds
+      );
+      const melodyRaw = THREE.MathUtils.clamp(
+        Math.max(
+          frame.energy,
+          frame.rms * sens * 1.9,
+          frame.mid * sens * 1.15 * this.getBandResponse('mid')
+        ),
+        0,
+        1
+      );
+      const melodyTau = melodyRaw > this.audioAmbientEnergy ? 0.34 : 0.55;
+      this.audioAmbientEnergy = THREE.MathUtils.damp(
+        this.audioAmbientEnergy,
+        melodyRaw,
+        1 / melodyTau,
+        deltaSeconds
+      );
+
+      // Êm dịu drifts on a quiet ~10s breath; Linh hoạt sways slowly with the
+      // song pulse (one cycle per 4 beats when BPM is confident).
+      let breathRate = tune.breathRate;
+      if (
+        ambientBreathMode === 'flex' &&
+        frame.bpm !== null &&
+        frame.bpmConfidence >= 0.35
+      ) {
+        breathRate = THREE.MathUtils.clamp(frame.bpm * (Math.PI / 120), 0.8, 3.8);
+      }
+      this.audioAmbientBreathPhase =
+        (this.audioAmbientBreathPhase + deltaSeconds * breathRate) % (Math.PI * 2);
+
+      const breathWave = Math.sin(this.audioAmbientBreathPhase);
+      const bassShape = cubicEaseInOut(this.audioAmbientBass);
+      const melodyShape = cubicEaseInOut(this.audioAmbientEnergy);
+      const targetMul = THREE.MathUtils.clamp(
+        1 -
+          tune.maxBassDrop * bassShape +
+          tune.melodyLift * melodyShape +
+          tune.breathWaveAmp * breathWave,
+        tune.minMultiplier,
+        tune.maxMultiplier
+      );
+      const mulTau = targetMul > this.audioAmbientMul ? tune.attackTau : tune.releaseTau;
+      this.audioAmbientMul = THREE.MathUtils.clamp(
+        THREE.MathUtils.damp(this.audioAmbientMul, targetMul, 1 / mulTau, deltaSeconds),
+        tune.minMultiplier,
+        tune.maxMultiplier
+      );
+
+      // Background / fog colour sway follows the same smoothed envelope so the
+      // whole ambience inhales and exhales together.
+      const depthNorm = THREE.MathUtils.clamp(
+        (1 - this.audioAmbientMul) / tune.maxBassDrop,
+        0,
+        1
+      );
+      const liftNorm = THREE.MathUtils.clamp(
+        (this.audioAmbientMul - 1) / (tune.melodyLift + tune.breathWaveAmp),
+        0,
+        1
+      );
+      const targetColorMix = tune.colorSway * (0.2 + depthNorm * 0.7 + liftNorm * 0.5);
+      const colorTau =
+        targetColorMix > this.audioAmbientColorMix ? tune.attackTau : tune.releaseTau;
+      this.audioAmbientColorMix = THREE.MathUtils.damp(
+        this.audioAmbientColorMix,
+        targetColorMix,
+        1 / colorTau,
+        deltaSeconds
+      );
+    }
 
     // Adaptive tempo/intensity score from BPM, energy/RMS & real-time beat density
     let beatsInWindow = 0;
@@ -1760,7 +2088,11 @@ export class LightingManager {
     const speedScale = THREE.MathUtils.lerp(0.55, 1.85, this.smoothedMusicIntensity);
 
     // 1. Ambient Light & Hemisphere: Bass -> reduce brightness up to 50% (baseAmbient * (1 - 0.5 * clampedBass))
-    const clampedBass = THREE.MathUtils.clamp(frame.bass * sens * 1.65, 0, 1);
+    const clampedBass = THREE.MathUtils.clamp(
+      frame.bass * sens * 1.65 * this.getBandResponse('bass'),
+      0,
+      1
+    );
     const ambientTargetMul = 1 - 0.5 * clampedBass;
     const ambientRate =
       (ambientTargetMul < this.ambientBassMul ? 1.85 : 0.9) * speedScale;
@@ -1772,7 +2104,11 @@ export class LightingManager {
     );
 
     // 2. Key Light + Column Lights: Mid -> synchronized by %, Key trails Columns by ~130ms-280ms
-    const midPct = THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+    const midPct = THREE.MathUtils.clamp(
+      frame.mid * sens * 1.85 * this.getBandResponse('mid'),
+      0,
+      1
+    );
     const columnTimeMs = THREE.MathUtils.lerp(360, 130, this.smoothedMusicIntensity);
     const staggerGapMs = THREE.MathUtils.lerp(280, 130, this.smoothedMusicIntensity);
     const keyTimeMs = columnTimeMs + staggerGapMs;
@@ -1801,8 +2137,10 @@ export class LightingManager {
       backdropBassRate,
       deltaSeconds
     );
+    const rolloffPenumbra =
+      (this.audioRolloffSmooth - 0.5) * this.audioProfile.atmosphere.rolloffTexture * 0.18;
     const targetPenumbra = THREE.MathUtils.clamp(
-      this.targetBackdropPenumbra + (this.backdropBassSlow - 0.25) * 0.42,
+      this.targetBackdropPenumbra + (this.backdropBassSlow - 0.25) * 0.42 + rolloffPenumbra,
       0.12,
       1.0
     );
@@ -1859,16 +2197,39 @@ export class LightingManager {
     const sens = this.audioSensitivity;
     switch (cueKey) {
       case 'KEY':
-        return THREE.MathUtils.clamp(frame.bass * sens * 1.65, 0, 1);
+        return THREE.MathUtils.clamp(
+          frame.bass * sens * 1.65 * this.getBandResponse('bass'),
+          0,
+          1
+        );
       case 'FILL':
-        return THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+        return THREE.MathUtils.clamp(
+          frame.mid * sens * 1.85 * this.getBandResponse('mid'),
+          0,
+          1
+        );
       case 'TOP':
-        return THREE.MathUtils.clamp((frame.mid * 0.65 + frame.bass * 0.35) * sens * 1.75, 0, 1);
+        return THREE.MathUtils.clamp(
+          (frame.mid * 0.65 * this.getBandResponse('mid') +
+            frame.bass * 0.35 * this.getBandResponse('bass')) *
+            sens *
+            1.75,
+          0,
+          1
+        );
       case 'RIM_L':
       case 'RIM_R':
-        return THREE.MathUtils.clamp(frame.treble * sens * 2.1, 0, 1);
+        return THREE.MathUtils.clamp(
+          frame.treble * sens * 2.1 * this.getBandResponse('treble'),
+          0,
+          1
+        );
       case 'BACKDROP':
-        return THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+        return THREE.MathUtils.clamp(
+          frame.mid * sens * 1.85 * this.getBandResponse('mid'),
+          0,
+          1
+        );
     }
   }
 
@@ -2110,6 +2471,60 @@ export class LightingManager {
     return idx >= 0 ? this.audioGroupResponses[idx] : 0;
   }
 
+  /** Which ambient breathing model the current audio profile uses (null = legacy). */
+  private getAmbientBreathMode(): 'soft' | 'flex' | null {
+    const preset = this.audioProfile.preset;
+    if (preset === 'cinematicContrast') return 'soft';
+    if (preset === 'stageGroove') return 'flex';
+    return null;
+  }
+
+  /**
+   * Shift a target colour (background or fog) toward the ambient tint while
+   * preserving its luminance, then apply the shared brightness breath.
+   * Uses only pre-allocated scratch colours — safe inside the animation loop.
+   */
+  private applyAmbientColorSway(
+    target: THREE.Color,
+    tint: THREE.Color,
+    mix: number,
+    brightness: number
+  ) {
+    if (mix <= 0.001) return;
+    const base = this.audioAmbientBaseColor;
+    base.copy(target);
+    const baseLuma = base.r * 0.2126 + base.g * 0.7152 + base.b * 0.0722;
+    const tintLuma = Math.max(
+      tint.r * 0.2126 + tint.g * 0.7152 + tint.b * 0.0722,
+      1e-4
+    );
+    this.audioAmbientTintScaled
+      .copy(tint)
+      .multiplyScalar(baseLuma / tintLuma);
+    base.lerp(this.audioAmbientTintScaled, THREE.MathUtils.clamp(mix, 0, 0.35));
+    target.copy(base).multiplyScalar(brightness);
+  }
+
+  /**
+   * Soft RGB cycle for the backdrop wash: raised-cosine lobes glide through
+   * red → green → blue (with pastel yellow/cyan/magenta midpoints). Channels
+   * are authored in sRGB and kept lightly desaturated so the blink reads as a
+   * gentle stage tint instead of a harsh primary strobe.
+   */
+  private sampleBackdropRgbColor(phase: number, out: THREE.Color): THREE.Color {
+    const p = phase - Math.floor(phase);
+    const tau = Math.PI * 2;
+    const channel = (offset: number) => 0.5 + 0.5 * Math.cos(tau * (p - offset));
+    const r = channel(0);
+    const g = channel(1 / 3);
+    const b = channel(2 / 3);
+    const peak = Math.max(r, g, b, 1e-4);
+    const saturation = 0.72;
+    const soft = (value: number) => 1 - saturation + saturation * (value / peak);
+    out.setRGB(soft(r), soft(g), soft(b), THREE.SRGBColorSpace);
+    return out;
+  }
+
   private applyAudioOverlay(elapsedSeconds: number, nowMs: number) {
     const frame = this.audioFrame;
     const blend = this.audioBlend;
@@ -2118,14 +2533,46 @@ export class LightingManager {
     const atmosphere = this.audioProfile.atmosphere;
     const limiter = atmosphere.softLimiter;
     const rms = THREE.MathUtils.clamp(frame.rms * this.audioSensitivity * 1.9, 0, 1);
-    const mid = THREE.MathUtils.clamp(frame.mid * this.audioSensitivity * 1.8, 0, 1);
+    const mid = THREE.MathUtils.clamp(
+      frame.mid * this.audioSensitivity * 1.8 * this.getBandResponse('mid'),
+      0,
+      1
+    );
     const beatPulse = this.audioBeatPulse;
+    const peakAccent = this.audioPeakAccent * atmosphere.peakAccent;
+    const centroid = THREE.MathUtils.clamp(this.audioCentroidSmooth, 0, 1);
+    const rolloffSoft =
+      (this.audioRolloffSmooth - 0.5) * 2 * atmosphere.rolloffTexture;
+    const zcrSparkle = this.audioZcrSmooth * atmosphere.zcrSparkle;
+    const beatTrust = THREE.MathUtils.clamp(frame.beatConfidence, 0, 1);
+    const beatPhaseWave = Math.sin(frame.beatPhase * Math.PI * 2) * beatTrust;
 
-    // 1. Ambient & Hemisphere channel: Bass -> smoothly reduce brightness up to 50% (all 3 modes)
+    // Gentle RGB blink for the backdrop wash: one shared, pre-computed colour per
+    // frame plus a soft beat-locked breath envelope (1 on the beat, fading to 0).
+    const rgbBlinkBlend =
+      THREE.MathUtils.clamp(atmosphere.backdropRgbBlink, 0, 1) * blend;
+    let rgbBlinkPulse = 0;
+    if (rgbBlinkBlend > 0.002) {
+      const hasBeatGrid = frame.bpm !== null || beatTrust >= 0.3;
+      const gridBlink = hasBeatGrid
+        ? Math.pow(0.5 + 0.5 * Math.cos(frame.beatPhase * Math.PI * 2), 1.5) *
+          Math.max(0.4, beatTrust)
+        : 0;
+      rgbBlinkPulse = THREE.MathUtils.clamp(Math.max(gridBlink, beatPulse), 0, 1);
+      this.sampleBackdropRgbColor(this.audioBackdropRgbPhase, this.audioBackdropRgbColor);
+    }
+
+    // 1. Ambient & Hemisphere channel
     const ambientCfg = this.audioProfile.channels.ambient;
     const ambientDepthLift = THREE.MathUtils.clamp((1 - this.ambientBassMul) * 2, 0, 1);
+    const ambientBreathMode = this.getAmbientBreathMode();
     if (this.ambientEnabled && ambientCfg.enabled) {
-      const bassAmbientScale = THREE.MathUtils.lerp(1, this.ambientBassMul, blend);
+      // Êm dịu / Linh hoạt use the slow smoothed breathing multiplier (never the
+      // sharp beat pulse). Default & custom profiles keep the original response.
+      const bassAmbientScale =
+        ambientBreathMode !== null
+          ? THREE.MathUtils.lerp(1, this.audioAmbientMul, blend)
+          : THREE.MathUtils.lerp(1, this.ambientBassMul, blend);
       this.ambientLight.intensity *= bassAmbientScale;
       this.hemisphereLight.intensity *= bassAmbientScale;
       if (this.level === 'dark') {
@@ -2139,40 +2586,117 @@ export class LightingManager {
     if (lanternCfg.enabled && this.lanternPointLight.intensity > 0.001) {
       const sig = this.getAudioSignalById('lantern');
       const phaseMul = this.getPhaseMultiplier('lantern', frame.phase);
-      const organicFlicker = 1 + Math.sin(elapsedSeconds * 7.5) * 0.05;
+      const zcrFlicker =
+        (0.5 + 0.5 * Math.sin(elapsedSeconds * 23.7 + 1.7)) * zcrSparkle * 0.16;
+      const organicFlicker = 1 + Math.sin(elapsedSeconds * 7.5) * 0.05 + zcrFlicker;
       const rawScale =
         THREE.MathUtils.lerp(lanternCfg.minLevel, lanternCfg.maxLevel, sig) *
           phaseMul *
           organicFlicker +
-        beatPulse * lanternCfg.beatFlash * 0.5;
+        beatPulse * lanternCfg.beatFlash * 0.5 +
+        peakAccent * 0.16;
       const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter * 1.18), blend);
       this.lanternPointLight.intensity *= limitedScale;
-      if (lanternCfg.colorShift > 0.005) {
+      const centroidMix = Math.abs(centroid - 0.5) * 2 * atmosphere.centroidColor;
+      if (lanternCfg.colorShift > 0.005 || centroidMix > 0.005) {
+        this.audioTempColor.copy(this.audioWarmColor).lerp(this.audioCoolColor, centroid);
         this.lanternPointLight.color.lerp(
-          this.audioWarmColor,
-          Math.min(0.45, lanternCfg.colorShift * sig * blend)
+          this.audioTempColor,
+          Math.min(0.45, (lanternCfg.colorShift * sig * 0.85 + centroidMix * 0.38) * blend)
         );
       }
     }
 
-    // 3. Global Exposure & Cinematic Atmospheric Blur/Halation synced with Bass Ambient Dip
-    const exposureFactor =
-      this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.36 : 0.58;
-    const exposureCeiling =
-      this.level === 'dark' ? 0.78 : this.level === 'bright' ? 1.05 : 1.02;
-    const exposureBoost =
-      (rms * atmosphere.exposurePulse + beatPulse * atmosphere.exposurePulse * 0.4) *
-      blend *
-      exposureFactor;
-    this.renderer.toneMappingExposure = this.softLimit(
-      this.renderer.toneMappingExposure + exposureBoost,
-      exposureCeiling
-    );
-    this.fog.density +=
-      (mid * 0.0009 * atmosphere.fogBoost +
-        rms * 0.0005 * atmosphere.fogBoost +
-        ambientDepthLift * 0.0022 * (0.65 + atmosphere.fogBoost * 0.55)) *
-      blend;
+    // 3. Global Exposure, Fog & ambient colour sway
+    if (ambientBreathMode !== null) {
+      const tune =
+        ambientBreathMode === 'soft' ? AMBIENT_BREATH_TUNING.soft : AMBIENT_BREATH_TUNING.flex;
+      const breathWave = Math.sin(this.audioAmbientBreathPhase);
+      const depthNorm = THREE.MathUtils.clamp(
+        (1 - this.audioAmbientMul) / tune.maxBassDrop,
+        0,
+        1
+      );
+      const liftNorm = THREE.MathUtils.clamp(
+        (this.audioAmbientMul - 1) / (tune.melodyLift + tune.breathWaveAmp),
+        0,
+        1
+      );
+
+      // Exposure rides the same slow breath (no per-beat gain jumps).
+      const exposureMul =
+        1 + (this.audioAmbientMul - 1) * 0.34 * blend + tune.exposureBreath * breathWave * blend;
+      this.renderer.toneMappingExposure = THREE.MathUtils.clamp(
+        this.renderer.toneMappingExposure * exposureMul,
+        0.35,
+        1.35
+      );
+
+      // Fog breathes with a slight lag so the depth haze feels soft and haloed.
+      const fogWave = Math.sin(this.audioAmbientBreathPhase - 0.65);
+      const fogMul = THREE.MathUtils.clamp(
+        1 +
+          tune.fogBreathAmp * fogWave * blend +
+          (depthNorm * 0.1 + liftNorm * 0.035) * blend,
+        0.85,
+        1.22
+      );
+      this.fog.density *= fogMul;
+
+      // scene.background & fog.color sway hue + brightness at the exact same
+      // attack/release pace as AmbientLight / HemisphereLight.
+      this.audioAmbientTintColor
+        .copy(this.audioCoolColor)
+        .lerp(
+          this.audioWarmColor,
+          THREE.MathUtils.clamp(
+            0.5 + (centroid - 0.5) * 0.55 + liftNorm * 0.35 - depthNorm * 0.28,
+            0,
+            1
+          )
+        );
+      const ambientBrightness = THREE.MathUtils.clamp(
+        1 + (this.audioAmbientMul - 1) * 0.55 * blend,
+        0.8,
+        1.1
+      );
+      const colorMix = this.audioAmbientColorMix * blend;
+      const background = this.scene.background;
+      if (background instanceof THREE.Color) {
+        this.applyAmbientColorSway(
+          background,
+          this.audioAmbientTintColor,
+          colorMix,
+          ambientBrightness
+        );
+      }
+      this.applyAmbientColorSway(
+        this.fog.color,
+        this.audioAmbientTintColor,
+        colorMix,
+        ambientBrightness
+      );
+    } else {
+      const exposureFactor =
+        this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.36 : 0.58;
+      const exposureCeiling =
+        this.level === 'dark' ? 0.78 : this.level === 'bright' ? 1.05 : 1.02;
+      const exposureBoost =
+        (rms * atmosphere.exposurePulse +
+          beatPulse * atmosphere.exposurePulse * 0.4 +
+          peakAccent * atmosphere.exposurePulse * 0.2) *
+        blend *
+        exposureFactor;
+      this.renderer.toneMappingExposure = this.softLimit(
+        this.renderer.toneMappingExposure + exposureBoost,
+        exposureCeiling
+      );
+      this.fog.density +=
+        (mid * 0.0009 * atmosphere.fogBoost +
+          rms * 0.0005 * atmosphere.fogBoost +
+          ambientDepthLift * 0.0022 * (0.65 + atmosphere.fogBoost * 0.55)) *
+        blend;
+    }
 
     const isDefaultMode = this.audioProfile.preset === 'luxuryBright';
 
@@ -2255,8 +2779,30 @@ export class LightingManager {
         }
       }
       const fixtureBeatPulse = beatPulse * flashGain;
+      const isAccentFixture =
+        fixture.group === 'rim' ||
+        fixture.group === 'top' ||
+        fixture.group === 'corner' ||
+        fixture.group === 'fill';
+      // Peak -> short, controlled accent only (never a full-scene white flash).
+      const accentBoost = isAccentFixture
+        ? peakAccent *
+          (fixture.group === 'rim'
+            ? 0.34
+            : fixture.group === 'corner'
+              ? 0.3
+              : fixture.group === 'top'
+                ? 0.24
+                : 0.18) *
+          (0.35 + sig * 0.65)
+        : 0;
+      // ZCR -> subtle supplementary sparkle on glows/fixtures.
+      const fixtureSparkle =
+        (0.5 + 0.5 * Math.sin(elapsedSeconds * 22.4 + fixture.phase * 4.3)) * zcrSparkle;
       const rawScale =
-        THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul + fixtureBeatPulse;
+        THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul +
+        fixtureBeatPulse +
+        accentBoost;
       const limitedScale = this.softLimit(rawScale, limiter);
       const audioModScale = THREE.MathUtils.lerp(1, limitedScale, blend);
 
@@ -2312,16 +2858,21 @@ export class LightingManager {
       }
 
       // Dynamic Edge Softness (Penumbra) — Backdrop strictly uses slow low-pass Bass filter
+      // Rolloff subtly adjusts edge softness/texture across the entire rig.
       if (fixture.group === 'backdrop' && isLit) {
         fixture.light.penumbra = THREE.MathUtils.clamp(
-          THREE.MathUtils.lerp(this.targetBackdropPenumbra, this.backdropSmoothPenumbra, blend),
+          THREE.MathUtils.lerp(this.targetBackdropPenumbra, this.backdropSmoothPenumbra, blend) +
+            rolloffSoft * 0.05,
           0.12,
           1
         );
-      } else if (isLit && Math.abs(cfg.penumbraShift) > 0.002) {
+      } else if (
+        isLit &&
+        (Math.abs(cfg.penumbraShift) > 0.002 || Math.abs(rolloffSoft) > 0.002)
+      ) {
         const basePenumbra = fixture.specification.penumbra;
         const targetPenumbra = THREE.MathUtils.clamp(
-          basePenumbra + cfg.penumbraShift * sig,
+          basePenumbra + cfg.penumbraShift * sig + rolloffSoft * 0.07,
           0.08,
           1
         );
@@ -2381,6 +2932,31 @@ export class LightingManager {
         );
       }
 
+      // Spectral centroid -> subtle cool/warm colour-temperature drift across the rig.
+      const centroidTempStrength =
+        Math.abs(centroid - 0.5) * 2 * atmosphere.centroidColor * blend;
+      if (centroidTempStrength > 0.002) {
+        this.audioTempColor.copy(this.audioWarmColor).lerp(this.audioCoolColor, centroid);
+        const tempBlend =
+          centroidTempStrength *
+          (0.38 + sig * 0.42) *
+          (fixture.group === 'rim' || fixture.group === 'backdrop' ? 0.34 : 0.2) *
+          (isStableExtraFixture ? 0.5 : 1);
+        fixture.light.color.lerp(this.audioTempColor, Math.min(0.32, tempBlend));
+      }
+
+      // Gentle RGB blink on the backdrop wash (đèn hắt phông): soft colour cycle
+      // plus a small beat-synced brightness breath. Scaled by the atmosphere slider
+      // (0 = off), and applied after the warm/cool shifts so it stays clearly visible.
+      let backdropRgbGlowLift = 0;
+      if (fixture.group === 'backdrop' && rgbBlinkBlend > 0.002) {
+        fixture.light.color.lerp(this.audioBackdropRgbColor, Math.min(0.9, rgbBlinkBlend * 0.92));
+        backdropRgbGlowLift = rgbBlinkBlend * 0.22 * rgbBlinkPulse;
+        if (isLit) {
+          fixture.light.power *= 1 + backdropRgbGlowLift;
+        }
+      }
+
       // Gentle off-phase angle variation + soft light-trail blur on secondary lights
       const isSecondaryLight = fixture.group !== 'key';
       let trailBlur = 0;
@@ -2433,7 +3009,14 @@ export class LightingManager {
           cueGate *
           (fixture.group === 'backdrop' ? 0.48 : 0.3) *
           (0.65 + swayScale);
-        fixture.target.position.x += Math.sin(elapsedSeconds * speed + fixture.phase) * amp;
+        const beatSweep =
+          beatPhaseWave *
+          blend *
+          cueGate *
+          cfg.aimSweep *
+          (fixture.group === 'backdrop' ? 0.36 : 0.24);
+        fixture.target.position.x +=
+          Math.sin(elapsedSeconds * speed + fixture.phase) * amp + beatSweep;
         fixture.target.position.y +=
           Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.3;
       }
@@ -2456,10 +3039,14 @@ export class LightingManager {
       // Strict VFX Coupling: beam, glow, rim flare & halo ALL scale proportionally to currentInt (cueGate),
       // fixtureBeatPulse, Bass ambient halation lift & soft light-trail blur
       const beamScaleBoost =
-        1 +
-        atmosphere.beamBoost *
-          (0.38 + sig * 0.8 + fixtureBeatPulse * 0.55) *
-          blend;
+        (1 +
+          atmosphere.beamBoost *
+            (0.38 + sig * 0.8 + fixtureBeatPulse * 0.55) *
+            blend) *
+        (1 +
+          rolloffSoft * 0.09 * blend +
+          fixtureSparkle * 0.12 +
+          backdropRgbGlowLift * 0.55);
       const beamCap = this.level === 'bright' ? 0.1 : this.level === 'medium' ? 0.22 : 0.26;
       if (fixture.beam.visible) {
         if (!isLit) {
@@ -2469,21 +3056,30 @@ export class LightingManager {
           fixture.beamMaterial.color.copy(fixture.light.color);
           fixture.beamMaterial.opacity = Math.min(
             beamCap,
-            fixture.beamMaterial.opacity * finalScale * beamScaleBoost * (1 - trailBlur * 0.12)
+            fixture.beamMaterial.opacity *
+              finalScale *
+              beamScaleBoost *
+              (1 - trailBlur * 0.12) *
+              (1 + fixtureSparkle * 0.3 + rolloffSoft * 0.06)
           );
           fixture.beam.visible = fixture.beamMaterial.opacity > 0.002;
           fixture.beam.scale.x *=
             1 +
             (cfg.blurGlow - 0.5) * 0.14 * blend +
             trailBlur * 0.26 +
-            ambientDepthLift * 0.1 * blend;
+            ambientDepthLift * 0.1 * blend +
+            rolloffSoft * 0.08 * blend +
+            fixtureSparkle * 0.06;
         }
       }
 
       const glowBoost =
         0.58 +
         cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45 + trailBlur * 0.18) +
-        ambientDepthLift * 0.14 * blend;
+        ambientDepthLift * 0.14 * blend +
+        fixtureSparkle * 0.42 +
+        accentBoost * 0.24 +
+        backdropRgbGlowLift;
       if (fixture.sourceGlowMaterial && fixture.sourceGlow) {
         if (!isLit) {
           fixture.sourceGlowMaterial.opacity = 0;
@@ -2518,7 +3114,8 @@ export class LightingManager {
             1 +
             Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend +
             trailBlur * 0.24 +
-            ambientDepthLift * 0.1 * blend;
+            ambientDepthLift * 0.1 * blend +
+            fixtureSparkle * 0.16;
           fixture.rimFlare.scale.x *= s;
           fixture.rimFlare.scale.y *=
             1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend + trailBlur * 0.18;
@@ -2840,8 +3437,13 @@ export class LightingManager {
     const beamLength = keyFixture.light.position.distanceTo(keyFixture.target.position);
     const coneTangent = Math.tan(keyFixture.light.angle * 0.65);
     const trebleEnergy = this.audioFrame
-      ? THREE.MathUtils.clamp(this.audioFrame.treble * this.audioSensitivity, 0, 1) *
-        this.audioBlend
+      ? THREE.MathUtils.clamp(
+          this.audioFrame.treble *
+            this.audioSensitivity *
+            this.getBandResponse('treble'),
+          0,
+          1
+        ) * this.audioBlend
       : 0;
     const dustSpeed = 1 + trebleEnergy * 0.85;
 

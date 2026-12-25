@@ -138,9 +138,37 @@ export const AUDIO_BAND_OPTIONS: { id: AudioBandSource; label: string; badge: st
   { id: 'bass', label: 'Bass', badge: 'B' },
   { id: 'mid', label: 'Mid', badge: 'M' },
   { id: 'treble', label: 'Treble', badge: 'T' },
-  { id: 'rms', label: 'Tổng (RMS)', badge: 'R' },
-  { id: 'beat', label: 'Đỉnh Beat', badge: 'Beat' },
+  { id: 'rms', label: 'RMS', badge: 'R' },
+  { id: 'beat', label: 'Beat', badge: 'Beat' },
+  { id: 'peak', label: 'Peak', badge: 'Pk' },
+  { id: 'flux', label: 'Flux', badge: 'Fx' },
+  { id: 'centroid', label: 'Centroid', badge: 'Cen' },
+  { id: 'rolloff', label: 'Rolloff', badge: 'Rol' },
+  { id: 'zcr', label: 'ZCR', badge: 'ZCR' },
 ];
+
+export const AUDIO_FEATURE_DEFAULTS: Pick<
+  AudioAtmosphereConfig,
+  | 'peakAccent'
+  | 'centroidColor'
+  | 'rolloffTexture'
+  | 'zcrSparkle'
+  | 'backdropRgbBlink'
+  | 'bassResponse'
+  | 'midResponse'
+  | 'trebleResponse'
+  | 'beatStrength'
+> = {
+  peakAccent: 0.18,
+  centroidColor: 0.28,
+  rolloffTexture: 0.16,
+  zcrSparkle: 0.12,
+  backdropRgbBlink: 0.35,
+  bassResponse: 1,
+  midResponse: 1,
+  trebleResponse: 1,
+  beatStrength: 1,
+};
 
 export const AUDIO_PHASE_META: Record<AudioPhase, { label: string; desc: string }> = {
   intro: { label: 'Mở đầu êm', desc: 'Nhạc nhẹ, giữ không gian sâu và dịu' },
@@ -182,6 +210,15 @@ export const DEFAULT_AUDIO_PRESETS: Record<Exclude<AudioPresetId, 'custom'>, Aud
       attackSpeed: 6.5,
       releaseSpeed: 2.2,
       softLimiter: 1.03,
+      peakAccent: 0.16,
+      centroidColor: 0.22,
+      rolloffTexture: 0.14,
+      zcrSparkle: 0.1,
+      backdropRgbBlink: 0.3,
+      bassResponse: 1,
+      midResponse: 1,
+      trebleResponse: 1,
+      beatStrength: 1,
     },
     channels: {
       ambient: {
@@ -304,6 +341,15 @@ export const DEFAULT_AUDIO_PRESETS: Record<Exclude<AudioPresetId, 'custom'>, Aud
       attackSpeed: 3.4,
       releaseSpeed: 1.15,
       softLimiter: 1.04,
+      peakAccent: 0.24,
+      centroidColor: 0.42,
+      rolloffTexture: 0.26,
+      zcrSparkle: 0.16,
+      backdropRgbBlink: 0.42,
+      bassResponse: 1,
+      midResponse: 1,
+      trebleResponse: 1,
+      beatStrength: 1,
     },
     channels: {
       ambient: {
@@ -426,6 +472,15 @@ export const DEFAULT_AUDIO_PRESETS: Record<Exclude<AudioPresetId, 'custom'>, Aud
       attackSpeed: 9.5,
       releaseSpeed: 3.0,
       softLimiter: 1.1,
+      peakAccent: 0.34,
+      centroidColor: 0.58,
+      rolloffTexture: 0.34,
+      zcrSparkle: 0.24,
+      backdropRgbBlink: 0.55,
+      bassResponse: 1,
+      midResponse: 1,
+      trebleResponse: 1,
+      beatStrength: 1,
     },
     channels: {
       ambient: {
@@ -571,7 +626,18 @@ function clampFinite(value: unknown, fallback: number, min: number, max: number)
 }
 
 function isBandSource(value: unknown): value is AudioBandSource {
-  return value === 'bass' || value === 'mid' || value === 'treble' || value === 'rms' || value === 'beat';
+  return (
+    value === 'bass' ||
+    value === 'mid' ||
+    value === 'treble' ||
+    value === 'rms' ||
+    value === 'beat' ||
+    value === 'peak' ||
+    value === 'flux' ||
+    value === 'centroid' ||
+    value === 'rolloff' ||
+    value === 'zcr'
+  );
 }
 
 function isPresetId(value: unknown): value is AudioPresetId {
@@ -595,6 +661,60 @@ export function validateAudioProfile(raw: unknown): AudioSyncProfile {
     attackSpeed: clampFinite(rawAtmosphere.attackSpeed, fallback.atmosphere.attackSpeed, 1, 30),
     releaseSpeed: clampFinite(rawAtmosphere.releaseSpeed, fallback.atmosphere.releaseSpeed, 1, 20),
     softLimiter: clampFinite(rawAtmosphere.softLimiter, fallback.atmosphere.softLimiter, 0.5, 1.5),
+    peakAccent: clampFinite(
+      rawAtmosphere.peakAccent,
+      fallback.atmosphere.peakAccent,
+      0,
+      1
+    ),
+    centroidColor: clampFinite(
+      rawAtmosphere.centroidColor,
+      fallback.atmosphere.centroidColor,
+      0,
+      1
+    ),
+    rolloffTexture: clampFinite(
+      rawAtmosphere.rolloffTexture,
+      fallback.atmosphere.rolloffTexture,
+      0,
+      1
+    ),
+    zcrSparkle: clampFinite(
+      rawAtmosphere.zcrSparkle,
+      fallback.atmosphere.zcrSparkle,
+      0,
+      1
+    ),
+    backdropRgbBlink: clampFinite(
+      rawAtmosphere.backdropRgbBlink,
+      fallback.atmosphere.backdropRgbBlink,
+      0,
+      1
+    ),
+    bassResponse: clampFinite(
+      rawAtmosphere.bassResponse,
+      fallback.atmosphere.bassResponse,
+      0,
+      2
+    ),
+    midResponse: clampFinite(
+      rawAtmosphere.midResponse,
+      fallback.atmosphere.midResponse,
+      0,
+      2
+    ),
+    trebleResponse: clampFinite(
+      rawAtmosphere.trebleResponse,
+      fallback.atmosphere.trebleResponse,
+      0,
+      2
+    ),
+    beatStrength: clampFinite(
+      rawAtmosphere.beatStrength,
+      fallback.atmosphere.beatStrength,
+      0,
+      2
+    ),
   };
 
   const rawChannels = isRecord(raw.channels) ? raw.channels : {};

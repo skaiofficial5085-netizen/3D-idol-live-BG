@@ -13,7 +13,17 @@ export type AudioLightId =
   | 'backdrop'
   | 'lantern';
 
-export type AudioBandSource = 'bass' | 'mid' | 'treble' | 'rms' | 'beat';
+export type AudioBandSource =
+  | 'bass'
+  | 'mid'
+  | 'treble'
+  | 'rms'
+  | 'beat'
+  | 'peak'
+  | 'flux'
+  | 'centroid'
+  | 'rolloff'
+  | 'zcr';
 export type AudioPhase = 'intro' | 'build' | 'groove' | 'drop';
 export type AudioPresetId = 'luxuryBright' | 'cinematicContrast' | 'stageGroove' | 'custom';
 
@@ -37,6 +47,27 @@ export interface AudioAtmosphereConfig {
   attackSpeed: number;
   releaseSpeed: number;
   softLimiter: number;
+  /** Strength of short accent lights triggered by sharp peak transients. */
+  peakAccent: number;
+  /** Influence of spectral centroid on colour temperature. */
+  centroidColor: number;
+  /** Influence of spectral rolloff on beam texture / edge softness. */
+  rolloffTexture: number;
+  /** Subtle sparkle/flicker amount driven by zero-crossing rate. */
+  zcrSparkle: number;
+  /**
+   * Gentle RGB blink on the backdrop wash (đèn hắt phông): softly cycles
+   * red → green → blue and breathes with the beat. 0 = off, 1 = full gentle effect.
+   */
+  backdropRgbBlink: number;
+  /** Global bass-band response multiplier (0..2, 1 = neutral). */
+  bassResponse: number;
+  /** Global mid-band response multiplier (0..2, 1 = neutral). */
+  midResponse: number;
+  /** Global treble-band response multiplier (0..2, 1 = neutral). */
+  trebleResponse: number;
+  /** Global beat accent strength multiplier (0..2, 1 = neutral). */
+  beatStrength: number;
 }
 
 export interface AudioSyncProfile {
@@ -52,14 +83,47 @@ export interface StudioOverlayText {
 }
 
 export interface AudioAnalysisFrame {
+  /** Raw RMS amplitude of the waveform (0..1). */
   rms: number;
+  /** Attack/release smoothed RMS envelope (0..1). */
+  rmsEnvelope: number;
+  /** Peak sample amplitude of the current frame (0..1). */
+  peak: number;
+  /** Slowly decaying peak hold (0..1). */
+  peakHold: number;
+  /** Short transient envelope from sharp peak rises (0..1). */
+  peakTransient: number;
+  /** Low band energy, approx. 20Hz - 250Hz (0..1). */
   bass: number;
+  /** Mid band energy, approx. 250Hz - 4kHz (0..1). */
   mid: number;
+  /** High band energy, approx. 4kHz - 16kHz (0..1). */
   treble: number;
+  /** Log-normalised spectral centroid (0 = dark, 1 = bright). */
+  spectralCentroid: number;
+  spectralCentroidHz: number;
+  /** Smoothed positive spectral flux (0..1). */
+  spectralFlux: number;
+  /** 85% energy spectral rolloff position, log-normalised (0..1). */
+  spectralRolloff: number;
+  spectralRolloffHz: number;
+  /** Zero-crossing rate, normalised (0..1). */
+  zeroCrossingRate: number;
+  /** True on any detected onset (broadband or kick). */
+  onset: boolean;
+  onsetStrength: number;
+  /** True only on a confident, frequency-aware beat event. */
   beat: boolean;
   beatStrength: number;
+  /** Live beat/tempo tracking confidence (0..1). */
+  beatConfidence: number;
   beatCount: number;
+  /** Position inside the current beat window (0..1). */
+  beatPhase: number;
+  beatIntervalMs: number | null;
+  /** Stable BPM estimate, or null when confidence is too low. */
   bpm: number | null;
+  bpmConfidence: number;
   energy: number;
   phase: AudioPhase;
   channelLevels?: Record<AudioLightId, number>;

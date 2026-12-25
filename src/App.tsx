@@ -63,9 +63,26 @@ const AUTO_LIGHTING_SEQUENCE: Pick<LuxuryStudioState, 'vibe' | 'level'>[] = [
   { vibe: 'sunset', level: 'medium' },
 ];
 
-// Automatic level changes (drop-jump / calm restore) stay at least 1800–2500ms
-// apart; LightingManager always blends them with a continuous lerp transition.
+// 2-layer long/short energy director for dark / medium / bright cường độ tổng.
+// 1600–2400ms between normal level changes; strong sudden drops may break cooldown.
 const AUTO_LEVEL_COOLDOWN_MS = 2000;
+const AUTO_LEVEL_COOLDOWN_MIN_MS = 1600;
+const AUTO_LEVEL_COOLDOWN_MAX_MS = 2400;
+const SHORT_ENERGY_RESPONSE_MS = 220;
+const LONG_ENERGY_RESPONSE_MS = 2000;
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+function emaAlpha(responseMs: number, elapsedMs: number): number {
+  if (!(elapsedMs > 0) || !(responseMs > 0)) return 1;
+  return 1 - Math.exp(-elapsedMs / responseMs);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -286,6 +303,13 @@ export default function App() {
   } | null>(null);
   const lastVibeJumpRef = useRef(0);
   const lastLevelJumpRef = useRef(0);
+  const levelDirectorRef = useRef<{
+    initialized: boolean;
+    shortEnergy: number;
+    longEnergy: number;
+    activeLevel: LightLevel;
+    lastFrameMs: number;
+  }>({ initialized: false, shortEnergy: 0, longEnergy: 0, activeLevel: 'bright', lastFrameMs: 0 });
   const dropLevelActiveRef = useRef(false);
   const lastBeatVibeRef = useRef(-1);
   const lastPhaseRef = useRef<AudioAnalysisFrame['phase']>('intro');
@@ -315,7 +339,12 @@ export default function App() {
       lastBeatVibeRef.current = -1;
       dropLevelActiveRef.current = false;
     } else if (!autoJumpActive && autoJumpActiveRef.current) {
-      // Restore manual vibe & level when disabling sync, pausing, or returning to Default
+      // Restore manual vibe & level when disabling sync, pausing, or returning to Default.
+      // Reset both EMA samples so stale pre-pause energy cannot influence the next run.
+      levelDirectorRef.current.initialized = false;
+      levelDirectorRef.current.shortEnergy = 0;
+      levelDirectorRef.current.longEnergy = 0;
+      levelDirectorRef.current.lastFrameMs = 0;
       const snapshot = manualSnapshotRef.current;
       manualSnapshotRef.current = null;
       dropLevelActiveRef.current = false;
@@ -399,31 +428,79 @@ export default function App() {
         }
       }
 
-      // Drop-ONLY Cường độ tổng auto-jump: jump to 'bright' on Drop, restore manual level after Drop.
-      // Automatic level changes keep a >= 1800–2500ms cooldown and are blended by
-      // LightingManager's continuous lerp transition (never a hard switch).
-      const isDropNow = analysis.phase === 'drop' || analysis.energy >= 0.72;
-      const isCalmAgain = analysis.phase !== 'drop' && analysis.energy < 0.62;
+      // Two-layer energy director: short EMA detects break/drop timing; long EMA
+      // identifies the music section. It only controls the 3 overall level states.
+      const director = levelDirectorRef.current;
+      const elapsedFrameMs = director.initialized
+        ? clamp(now - director.lastFrameMs, 16, 1000)
+        : 16;
+      const instantEnergy = clamp01(
+        0.48 * analysis.rmsEnvelope +
+          0.34 * analysis.bass +
+          0.18 * analysis.energy
+      );
+      const shortAlpha = emaAlpha(SHORT_ENERGY_RESPONSE_MS, elapsedFrameMs);
+      const longAlpha = emaAlpha(LONG_ENERGY_RESPONSE_MS, elapsedFrameMs);
+      if (!director.initialized) {
+        director.shortEnergy = instantEnergy;
+        director.longEnergy = instantEnergy;
+        director.initialized = true;
+        director.activeLevel = current.level;
+      } else {
+        director.shortEnergy += (instantEnergy - director.shortEnergy) * shortAlpha;
+        director.longEnergy += (instantEnergy - director.longEnergy) * longAlpha;
+      }
+      director.lastFrameMs = now;
 
-      if (
-        isDropNow &&
-        !dropLevelActiveRef.current &&
-        now - lastLevelJumpRef.current >= AUTO_LEVEL_COOLDOWN_MS
-      ) {
-        if (manualSnapshotRef.current) {
-          manualSnapshotRef.current.level = current.level;
-        }
-        dropLevelActiveRef.current = true;
+      const shortEnergy = clamp01(director.shortEnergy);
+      const longEnergy = clamp01(director.longEnergy);
+      const energyDelta = shortEnergy - longEnergy;
+      const activeLevel = director.activeLevel;
+
+      let targetLevel: LightLevel;
+      if (activeLevel === 'bright') {
+        // Bright has the 0.50 lower hysteresis boundary.
+        targetLevel =
+          longEnergy >= 0.50
+            ? 'bright'
+            : longEnergy >= 0.30
+              ? 'medium'
+              : 'dark';
+      } else if (activeLevel === 'medium') {
+        // Medium rises to bright at 0.58 and falls to dark below 0.23.
+        targetLevel =
+          longEnergy >= 0.58 ||
+          (shortEnergy >= 0.68 && energyDelta > 0.16)
+            ? 'bright'
+            : longEnergy >= 0.23
+              ? 'medium'
+              : 'dark';
+      } else {
+        // Dark rises to medium at 0.30 and can jump bright only on a clear burst.
+        targetLevel =
+          longEnergy >= 0.58 ||
+          (shortEnergy >= 0.68 && energyDelta > 0.16)
+            ? 'bright'
+            : longEnergy >= 0.30
+              ? 'medium'
+              : 'dark';
+      }
+
+      // A sudden break/stop is the only normal level change that may bypass cooldown.
+      const suddenDrop = energyDelta < -0.18;
+      const cooldown = clamp(
+        AUTO_LEVEL_COOLDOWN_MS,
+        AUTO_LEVEL_COOLDOWN_MIN_MS,
+        AUTO_LEVEL_COOLDOWN_MAX_MS
+      );
+      const canChange = targetLevel !== activeLevel &&
+        (suddenDrop || now - lastLevelJumpRef.current >= cooldown);
+
+      if (canChange) {
+        director.activeLevel = targetLevel;
+        dropLevelActiveRef.current = targetLevel === 'bright';
         lastLevelJumpRef.current = now;
-        nextLevel = 'bright';
-        setPeakDropTriggerId((id) => id + 1);
-      } else if (
-        isCalmAgain &&
-        dropLevelActiveRef.current &&
-        now - lastLevelJumpRef.current >= AUTO_LEVEL_COOLDOWN_MS
-      ) {
-        dropLevelActiveRef.current = false;
-        lastLevelJumpRef.current = now;
+        nextLevel = targetLevel;
       }
     }
 

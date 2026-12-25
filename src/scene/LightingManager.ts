@@ -1198,29 +1198,20 @@ export class LightingManager {
     this.renderer.shadowMap.enabled = state.shadowsEnabled;
 
     const wasInitialized = this.hasInitialized;
-    const enteringBrightPeak =
-      wasInitialized && state.level === 'bright' && this.lastObservedLevel !== 'bright';
-
-    // Keep the continuous 2000ms peak drop-down uninterrupted if only vibe/audio toggles changed while dropping
-    if (this.peakDropActive && state.level === 'bright') {
-      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
-      this.applyLevelTargets(state, 'dark');
-      this.lastObservedLevel = 'bright';
-      return;
-    }
-
-    // User switched to medium/dark explicitly: cancel active peak drop-down smoothly
-    if (this.peakDropActive && state.level !== 'bright') {
+    // Three-level director (dark/medium/bright): level changes are direct, continuous
+    // interpolation only. No automatic bright-to-dark down-switch is allowed here.
+    if (this.peakDropActive) {
       this.peakDropActive = false;
     }
 
-    if (enteringBrightPeak) {
-      this.beginPeakDropDown(state);
-      return;
-    }
-
     this.captureTransitionStart();
-    this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    const levelFadeDuration =
+      state.level === 'dark'
+        ? 900
+        : state.level === 'medium'
+          ? 1150
+          : 400;
+    this.transitionDurationMs = THREE.MathUtils.clamp(levelFadeDuration, 250, 2200);
     this.level = state.level;
     this.applyLevelTargets(state, state.level);
 

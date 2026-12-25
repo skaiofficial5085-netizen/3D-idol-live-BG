@@ -275,10 +275,9 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   };
 
   const setLevel = (level: LightLevel) => {
+    // Manual control is authoritative: it must restore the exact dark/medium/bright
+    // level and must not trigger the legacy automatic bright-to-dark peak routine.
     onChange((prev) => ({ ...prev, level, autoCycleOn: false }));
-    if (level === 'bright') {
-      onTriggerBrightPeak?.();
-    }
   };
 
   const updateBackdrop = (

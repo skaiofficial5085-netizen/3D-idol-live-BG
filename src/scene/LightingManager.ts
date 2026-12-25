@@ -447,6 +447,19 @@ export class LightingManager {
   private lastPeakDropTriggerId = 0;
   private latestStateSnapshot: LuxuryStudioState | null = null;
   private onPeakDropComplete: (() => void) | null = null;
+  private readonly recentBeatTimesMs = new Float64Array(10);
+  private recentBeatCursor = 0;
+  private smoothedMusicIntensity = 0.35;
+  private ambientBassMul = 1;
+  private midColumnFollow = 0;
+  private midKeyFollow = 0;
+  private backdropBassSlow = 0;
+  private backdropSmoothPenumbra = 0.85;
+  private backdropSmoothDistance = 3.2;
+  private cornerBeatPeakOffset = 0;
+  private cornerBeatPulseStartMs = 0;
+  private cornerBeatPulseDurationMs = 420;
+  private cornerBeatMul = 1;
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
   private dustPositions: Float32Array | null = null;
   private dustMaterial: THREE.PointsMaterial | null = null;
@@ -1276,6 +1289,20 @@ export class LightingManager {
       this.audioBeatPeak = 0.55 + frame.beatStrength * 0.45;
       this.audioBeatStartTime = nowMs;
       this.audioBeatDurationMs = this.getAudioFadeDuration(frame.bpm, fadeDurationMs);
+      this.recentBeatTimesMs[this.recentBeatCursor] = nowMs;
+      this.recentBeatCursor = (this.recentBeatCursor + 1) % this.recentBeatTimesMs.length;
+
+      // Corner Accent Beat Envelope: strictly bounded within ±25% (0.75x - 1.25x) in all 3 modes
+      const cornerDir = frame.beatCount % 2 === 0 ? 1 : -1;
+      const strength = 0.6 + 0.4 * THREE.MathUtils.clamp(frame.beatStrength, 0, 1);
+      this.cornerBeatPeakOffset = cornerDir * 0.25 * strength;
+      this.cornerBeatPulseStartMs = nowMs;
+      this.cornerBeatPulseDurationMs = THREE.MathUtils.clamp(
+        this.audioBeatDurationMs * 1.15,
+        240,
+        1800
+      );
+
       this.beginAudioBeatAim(frame.beatCount, frame.bpm, nowMs);
     }
   }
@@ -1383,12 +1410,27 @@ export class LightingManager {
     this.audioLastElapsed = elapsedSeconds;
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
     this.updateAudioGroupResponses(deltaSeconds);
+    this.updateFrequencyCoordinators(deltaSeconds, nowMs);
     this.updateCueEngine(nowMs, deltaSeconds);
     this.applyAudioOverlay(elapsedSeconds, nowMs);
     this.syncScatteringCones(elapsedSeconds);
     if (!this.audioActive && this.audioBlend <= 0.002) {
       this.audioFrame = null;
       this.smoothVol = 0;
+      this.smoothedMusicIntensity = 0.35;
+      this.ambientBassMul = 1;
+      this.midColumnFollow = 0;
+      this.midKeyFollow = 0;
+      this.backdropBassSlow = 0;
+      this.backdropSmoothPenumbra = this.targetBackdropPenumbra;
+      this.backdropSmoothDistance = THREE.MathUtils.clamp(
+        this.targetBackdropZ - BACKDROP_WALL_Z,
+        1.5,
+        6
+      );
+      this.cornerBeatPeakOffset = 0;
+      this.cornerBeatMul = 1;
+      this.recentBeatTimesMs.fill(0);
       for (const id of AUDIO_LIGHT_IDS) this.audioChannelLevels[id] = 0;
       for (const key of CUE_FIXTURE_KEYS) {
         const st = this.cueStates[key];
@@ -1654,6 +1696,165 @@ export class LightingManager {
     );
   }
 
+  private updateFrequencyCoordinators(deltaSeconds: number, nowMs: number) {
+    const baseBackdropDist = THREE.MathUtils.clamp(
+      this.targetBackdropZ - BACKDROP_WALL_Z,
+      1.5,
+      6
+    );
+    if (!this.audioActive || !this.audioFrame) {
+      // Smoothly relax all coordinators back to neutral when playback pauses/stops
+      this.ambientBassMul = THREE.MathUtils.damp(this.ambientBassMul, 1, 2.2, deltaSeconds);
+      this.midColumnFollow = THREE.MathUtils.damp(this.midColumnFollow, 0, 2.4, deltaSeconds);
+      this.midKeyFollow = THREE.MathUtils.damp(this.midKeyFollow, 0, 1.8, deltaSeconds);
+      this.backdropBassSlow = THREE.MathUtils.damp(this.backdropBassSlow, 0, 1.2, deltaSeconds);
+      this.backdropSmoothPenumbra = THREE.MathUtils.damp(
+        this.backdropSmoothPenumbra,
+        this.targetBackdropPenumbra,
+        1.4,
+        deltaSeconds
+      );
+      this.backdropSmoothDistance = THREE.MathUtils.damp(
+        this.backdropSmoothDistance,
+        baseBackdropDist,
+        1.4,
+        deltaSeconds
+      );
+      this.cornerBeatMul = THREE.MathUtils.damp(this.cornerBeatMul, 1, 3.5, deltaSeconds);
+      return;
+    }
+
+    const frame = this.audioFrame;
+    const sens = this.audioSensitivity;
+
+    // Adaptive tempo/intensity score from BPM, energy/RMS & real-time beat density
+    let beatsInWindow = 0;
+    for (let i = 0; i < this.recentBeatTimesMs.length; i++) {
+      const t = this.recentBeatTimesMs[i];
+      if (t > 0 && nowMs - t <= 3500) beatsInWindow++;
+    }
+    const beatsPerSec = beatsInWindow / 3.5;
+    const bpmNorm =
+      frame.bpm !== null && Number.isFinite(frame.bpm)
+        ? THREE.MathUtils.clamp((frame.bpm - 65) / 90, 0, 1)
+        : 0.45;
+    const energyNorm = THREE.MathUtils.clamp(
+      Math.max(frame.energy, frame.rms * sens * 1.9),
+      0,
+      1
+    );
+    const densityNorm = THREE.MathUtils.clamp(beatsPerSec / 2.6, 0, 1);
+    const targetIntensity = THREE.MathUtils.clamp(
+      bpmNorm * 0.4 + energyNorm * 0.4 + densityNorm * 0.2,
+      0,
+      1
+    );
+    this.smoothedMusicIntensity = THREE.MathUtils.damp(
+      this.smoothedMusicIntensity,
+      targetIntensity,
+      1.35,
+      deltaSeconds
+    );
+
+    // Calm music -> slow silky fades; intense/high BPM -> tighter responsive transitions (never snapping)
+    const speedScale = THREE.MathUtils.lerp(0.55, 1.85, this.smoothedMusicIntensity);
+
+    // 1. Ambient Light & Hemisphere: Bass -> reduce brightness up to 50% (baseAmbient * (1 - 0.5 * clampedBass))
+    const clampedBass = THREE.MathUtils.clamp(frame.bass * sens * 1.65, 0, 1);
+    const ambientTargetMul = 1 - 0.5 * clampedBass;
+    const ambientRate =
+      (ambientTargetMul < this.ambientBassMul ? 1.85 : 0.9) * speedScale;
+    this.ambientBassMul = THREE.MathUtils.damp(
+      this.ambientBassMul,
+      ambientTargetMul,
+      ambientRate,
+      deltaSeconds
+    );
+
+    // 2. Key Light + Column Lights: Mid -> synchronized by %, Key trails Columns by ~130ms-280ms
+    const midPct = THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+    const columnTimeMs = THREE.MathUtils.lerp(360, 130, this.smoothedMusicIntensity);
+    const staggerGapMs = THREE.MathUtils.lerp(280, 130, this.smoothedMusicIntensity);
+    const keyTimeMs = columnTimeMs + staggerGapMs;
+    const columnLambda = (midPct > this.midColumnFollow ? 1000 : 720) / columnTimeMs;
+    const keyLambda = (midPct > this.midKeyFollow ? 1000 : 720) / keyTimeMs;
+    this.midColumnFollow = THREE.MathUtils.damp(
+      this.midColumnFollow,
+      midPct,
+      columnLambda,
+      deltaSeconds
+    );
+    this.midKeyFollow = THREE.MathUtils.damp(
+      this.midKeyFollow,
+      midPct,
+      keyLambda,
+      deltaSeconds
+    );
+
+    // 3. Backdrop Barn Doors: Bass -> very slow low-pass sync for Penumbra & Distance-to-Wall (1/d²)
+    const backdropBassRate =
+      (clampedBass > this.backdropBassSlow ? 0.85 : 0.45) *
+      THREE.MathUtils.lerp(0.7, 1.25, this.smoothedMusicIntensity);
+    this.backdropBassSlow = THREE.MathUtils.damp(
+      this.backdropBassSlow,
+      clampedBass,
+      backdropBassRate,
+      deltaSeconds
+    );
+    const targetPenumbra = THREE.MathUtils.clamp(
+      this.targetBackdropPenumbra + (this.backdropBassSlow - 0.25) * 0.42,
+      0.12,
+      1.0
+    );
+    const targetDistance = THREE.MathUtils.clamp(
+      baseBackdropDist + (this.backdropBassSlow - 0.18) * 1.05,
+      1.5,
+      6.0
+    );
+    const slowGlideScale = THREE.MathUtils.lerp(0.72, 1.22, this.smoothedMusicIntensity);
+    this.backdropSmoothPenumbra = THREE.MathUtils.damp(
+      this.backdropSmoothPenumbra,
+      targetPenumbra,
+      0.85 * slowGlideScale,
+      deltaSeconds
+    );
+    this.backdropSmoothDistance = THREE.MathUtils.damp(
+      this.backdropSmoothDistance,
+      targetDistance,
+      0.9 * slowGlideScale,
+      deltaSeconds
+    );
+
+    // 4. Left Corner Light: Beat -> ±25% smooth Attack + Ease-Out Cubic Decay (strictly [0.75, 1.25])
+    let targetCornerMul = 1;
+    if (Math.abs(this.cornerBeatPeakOffset) > 0.001) {
+      const p = THREE.MathUtils.clamp(
+        (nowMs - this.cornerBeatPulseStartMs) / Math.max(120, this.cornerBeatPulseDurationMs),
+        0,
+        1
+      );
+      let envelope = 0;
+      if (p < 0.16) {
+        const a = p / 0.16;
+        envelope = a * a * (3 - 2 * a);
+      } else {
+        const d = (p - 0.16) / 0.84;
+        envelope = 1 - cubicEaseOut(d);
+      }
+      targetCornerMul = THREE.MathUtils.clamp(
+        1 + this.cornerBeatPeakOffset * envelope,
+        0.75,
+        1.25
+      );
+      if (p >= 1) this.cornerBeatPeakOffset = 0;
+    }
+    this.cornerBeatMul = THREE.MathUtils.clamp(
+      THREE.MathUtils.damp(this.cornerBeatMul, targetCornerMul, 11 * speedScale, deltaSeconds),
+      0.75,
+      1.25
+    );
+  }
+
   private getCuePrioritySignal(cueKey: CueFixtureKey, frame: AudioAnalysisFrame): number {
     const sens = this.audioSensitivity;
     switch (cueKey) {
@@ -1714,9 +1915,10 @@ export class LightingManager {
     const isSmooth = presetId === 'cinematicContrast';
     const isDynamic = presetId === 'stageGroove';
 
-    // Set per-fixture attack & release envelopes independently
-    const attack = isSmooth ? 0.045 : isDynamic ? 0.22 : 0.12;
-    const release = isSmooth ? 0.025 : isDynamic ? 0.08 : 0.05;
+    // Set per-fixture attack & release envelopes independently, adapted to live song intensity
+    const envTempoScale = THREE.MathUtils.lerp(0.65, 1.42, this.smoothedMusicIntensity);
+    const attack = (isSmooth ? 0.045 : isDynamic ? 0.22 : 0.12) * envTempoScale;
+    const release = (isSmooth ? 0.025 : isDynamic ? 0.08 : 0.05) * envTempoScale;
     for (const key of CUE_FIXTURE_KEYS) {
       const state = this.cueStates[key];
       state.attack = attack;
@@ -1724,6 +1926,8 @@ export class LightingManager {
     }
 
     const userFadeMs = THREE.MathUtils.clamp(this.transitionDurationMs, 100, 5000);
+    const tempoDurationScale = THREE.MathUtils.lerp(1.38, 0.62, this.smoothedMusicIntensity);
+    const adaptiveFadeMs = userFadeMs * tempoDurationScale;
 
     if (isDefault) {
       // Mặc định: Fixed base trio KEY + RIM_L + RIM_R; open FILL, TOP, BACKDROP proportionally > 0.45
@@ -1751,7 +1955,7 @@ export class LightingManager {
         const seq = CUE_PRESETS.smoothSequence;
         const nextPreset = seq[this.cueSequenceIndex % seq.length];
         this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
-        const fadeMs = THREE.MathUtils.clamp(userFadeMs * 1.15, 250, 5000);
+        const fadeMs = THREE.MathUtils.clamp(adaptiveFadeMs * 1.15, 250, 5000);
         this.applyCuePreset(nextPreset, nowMs, fadeMs);
         this.lastCueBeatCount = frame.beatCount;
       }
@@ -1809,7 +2013,7 @@ export class LightingManager {
               state.isActive = !isDimmed;
               state.fadeStartTime = nowMs;
               state.fadeDurationMs = tierChanged && !isDimmed
-                ? THREE.MathUtils.clamp(userFadeMs * 0.32, 100, 2800)
+                ? THREE.MathUtils.clamp(adaptiveFadeMs * 0.32, 100, 2800)
                 : dropFadeMs;
             }
           }
@@ -1819,8 +2023,8 @@ export class LightingManager {
           const seq = CUE_PRESETS.chase;
           const nextPreset = seq[this.cueSequenceIndex % seq.length];
           this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
-          // Chase fade directly respects user's ms delay slider
-          const chaseFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.38, 100, 3200);
+          // Chase fade directly respects user's ms delay slider & song tempo
+          const chaseFadeMs = THREE.MathUtils.clamp(adaptiveFadeMs * 0.38, 100, 3200);
           this.applyCuePreset(nextPreset, nowMs, chaseFadeMs);
           this.lastDynamicTier = 'chase';
           this.lastCueBeatCount = frame.beatCount;
@@ -1830,7 +2034,7 @@ export class LightingManager {
           const seq = CUE_PRESETS.dynamicLow;
           const nextPreset = seq[this.cueSequenceIndex % seq.length];
           this.cueSequenceIndex = (this.cueSequenceIndex + 1) % seq.length;
-          const lowFadeMs = THREE.MathUtils.clamp(userFadeMs * 0.45, 120, 3600);
+          const lowFadeMs = THREE.MathUtils.clamp(adaptiveFadeMs * 0.45, 120, 3600);
           this.applyCuePreset(nextPreset, nowMs, lowFadeMs);
           this.lastDynamicTier = 'low';
           this.lastCueBeatCount = frame.beatCount;
@@ -1917,17 +2121,13 @@ export class LightingManager {
     const mid = THREE.MathUtils.clamp(frame.mid * this.audioSensitivity * 1.8, 0, 1);
     const beatPulse = this.audioBeatPulse;
 
-    // 1. Ambient & Hemisphere channel (neutral color & restrained depth)
+    // 1. Ambient & Hemisphere channel: Bass -> smoothly reduce brightness up to 50% (all 3 modes)
     const ambientCfg = this.audioProfile.channels.ambient;
+    const ambientDepthLift = THREE.MathUtils.clamp((1 - this.ambientBassMul) * 2, 0, 1);
     if (this.ambientEnabled && ambientCfg.enabled) {
-      const sig = this.getAudioSignalById('ambient');
-      const phaseMul = this.getPhaseMultiplier('ambient', frame.phase);
-      const rawScale =
-        THREE.MathUtils.lerp(ambientCfg.minLevel, ambientCfg.maxLevel, sig) * phaseMul +
-        beatPulse * ambientCfg.beatFlash * 0.45;
-      const limitedScale = THREE.MathUtils.lerp(1, this.softLimit(rawScale, limiter), blend);
-      this.ambientLight.intensity *= limitedScale;
-      this.hemisphereLight.intensity *= limitedScale;
+      const bassAmbientScale = THREE.MathUtils.lerp(1, this.ambientBassMul, blend);
+      this.ambientLight.intensity *= bassAmbientScale;
+      this.hemisphereLight.intensity *= bassAmbientScale;
       if (this.level === 'dark') {
         this.ambientLight.intensity = Math.min(this.ambientLight.intensity, 0.045);
         this.hemisphereLight.intensity = Math.min(this.hemisphereLight.intensity, 0.045);
@@ -1955,7 +2155,7 @@ export class LightingManager {
       }
     }
 
-    // 3. Global Exposure & Subtle Atmospheric Depth (Background stays pure cinematic slate/dark/bright)
+    // 3. Global Exposure & Cinematic Atmospheric Blur/Halation synced with Bass Ambient Dip
     const exposureFactor =
       this.level === 'dark' ? 0.45 : this.level === 'bright' ? 0.36 : 0.58;
     const exposureCeiling =
@@ -1968,7 +2168,11 @@ export class LightingManager {
       this.renderer.toneMappingExposure + exposureBoost,
       exposureCeiling
     );
-    this.fog.density += (mid * 0.0009 * atmosphere.fogBoost + rms * 0.0005 * atmosphere.fogBoost) * blend;
+    this.fog.density +=
+      (mid * 0.0009 * atmosphere.fogBoost +
+        rms * 0.0005 * atmosphere.fogBoost +
+        ambientDepthLift * 0.0022 * (0.65 + atmosphere.fogBoost * 0.55)) *
+      blend;
 
     const isDefaultMode = this.audioProfile.preset === 'luxuryBright';
 
@@ -2055,11 +2259,35 @@ export class LightingManager {
         THREE.MathUtils.lerp(cfg.minLevel, cfg.maxLevel, sig) * phaseMul + fixtureBeatPulse;
       const limitedScale = this.softLimit(rawScale, limiter);
       const audioModScale = THREE.MathUtils.lerp(1, limitedScale, blend);
-      const finalScale = isStableExtraFixture
-        ? THREE.MathUtils.lerp(1, 0.94 + sig * 0.14, blend)
-        : audioModScale * cueGate;
 
+      // Apply the 4 universal cross-mode frequency/beat rules cleanly
+      let finalScale = audioModScale * cueGate;
+      if (isStableExtraFixture) {
+        // Rule 2 (Columns): synchronized to Mid %, leading Key Light by ~130ms-280ms
+        const colMidMul = THREE.MathUtils.lerp(0.62, 1.38, this.midColumnFollow);
+        finalScale = THREE.MathUtils.lerp(1, this.softLimit(colMidMul, limiter * 1.15), blend);
+      } else if (fixture.group === 'key') {
+        // Rule 2 (Key): synchronized to Mid %, trailing Columns by ~130ms-280ms
+        const keyMidMul = THREE.MathUtils.lerp(0.72, 1.28, this.midKeyFollow);
+        const keyStaggered = THREE.MathUtils.lerp(limitedScale, limitedScale * 0.52 + keyMidMul * 0.48, 0.75);
+        finalScale = THREE.MathUtils.lerp(1, this.softLimit(keyStaggered, limiter * 1.12), blend) * cueGate;
+      } else if (isCornerFixture) {
+        // Rule 4 (Left Corner): Beat -> ±25% smooth Ease-Out Cubic envelope, never > 125% or 0%
+        finalScale = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(1, this.cornerBeatMul, blend),
+          0.75,
+          1.25
+        );
+      }
+
+      // Rule 3 (Backdrop): Bass -> very slow Penumbra & Distance-to-Wall sync (1/d² physical falloff)
       if (fixture.group === 'backdrop') {
+        const baseDist = THREE.MathUtils.clamp(this.targetBackdropZ - BACKDROP_WALL_Z, 1.5, 6);
+        const smoothedDist = THREE.MathUtils.lerp(baseDist, this.backdropSmoothDistance, blend);
+        const distRatio = baseDist / Math.max(1.5, smoothedDist);
+        const inverseSquare = THREE.MathUtils.clamp(distRatio * distRatio, 0.48, 1.55);
+        fixture.light.position.z = BACKDROP_WALL_Z + smoothedDist;
+        finalScale *= THREE.MathUtils.lerp(1, inverseSquare, blend * 0.85);
         if (fixture.light.power > 0.002) {
           fixture.light.power *= finalScale;
         }
@@ -2074,20 +2302,24 @@ export class LightingManager {
       if (isLit && Math.abs(cfg.angleSpread) > 0.002) {
         const baseAngle =
           fixture.group === 'backdrop' ? this.targetBackdropAngle : fixture.specification.angle;
+        const angleSignal = fixture.group === 'backdrop' ? this.backdropBassSlow : sig;
         const targetAngle = THREE.MathUtils.clamp(
-          baseAngle + cfg.angleSpread * (sig * 0.85 + fixtureBeatPulse * 0.45),
+          baseAngle + cfg.angleSpread * (angleSignal * 0.85 + fixtureBeatPulse * 0.45),
           0.16,
           Math.PI / 2.2
         );
         fixture.light.angle = THREE.MathUtils.lerp(fixture.light.angle, targetAngle, blend);
       }
 
-      // Dynamic Edge Softness (Penumbra)
-      if (isLit && Math.abs(cfg.penumbraShift) > 0.002) {
-        const basePenumbra =
-          fixture.group === 'backdrop'
-            ? this.targetBackdropPenumbra
-            : fixture.specification.penumbra;
+      // Dynamic Edge Softness (Penumbra) — Backdrop strictly uses slow low-pass Bass filter
+      if (fixture.group === 'backdrop' && isLit) {
+        fixture.light.penumbra = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(this.targetBackdropPenumbra, this.backdropSmoothPenumbra, blend),
+          0.12,
+          1
+        );
+      } else if (isLit && Math.abs(cfg.penumbraShift) > 0.002) {
+        const basePenumbra = fixture.specification.penumbra;
         const targetPenumbra = THREE.MathUtils.clamp(
           basePenumbra + cfg.penumbraShift * sig,
           0.08,
@@ -2206,13 +2438,23 @@ export class LightingManager {
           Math.cos(elapsedSeconds * speed * 0.7 + fixture.phase) * amp * 0.3;
       }
 
-      // Keep Backdrop barn-door stand, lens emissive & glow strictly coupled to cueGate
-      if (fixture.group === 'backdrop' && this.backdropModel) {
-        this.updateBackdropFixtureModel(fixture, this.backdropModel, isLit);
+      // Keep Backdrop barn-door stand, beam cone, halo, lens emissive & glow strictly synced to Z distance and cueGate
+      if (fixture.group === 'backdrop') {
+        const updatedDist = fixture.light.position.distanceTo(fixture.target.position);
+        const updatedWidth = Math.max(0.85, updatedDist * 2 * Math.tan(fixture.light.angle));
+        fixture.root.position.copy(fixture.light.position).lerp(fixture.target.position, 0.5);
+        fixture.beam.scale.set(updatedWidth, updatedDist * 1.12, 1);
+        if (fixture.backdropHalo) {
+          const haloDiameter = Math.max(0.7, updatedWidth * 0.72);
+          fixture.backdropHalo.scale.set(haloDiameter, haloDiameter * 0.72, 1);
+        }
+        if (this.backdropModel) {
+          this.updateBackdropFixtureModel(fixture, this.backdropModel, isLit);
+        }
       }
 
       // Strict VFX Coupling: beam, glow, rim flare & halo ALL scale proportionally to currentInt (cueGate),
-      // fixtureBeatPulse & soft light-trail blur
+      // fixtureBeatPulse, Bass ambient halation lift & soft light-trail blur
       const beamScaleBoost =
         1 +
         atmosphere.beamBoost *
@@ -2231,12 +2473,17 @@ export class LightingManager {
           );
           fixture.beam.visible = fixture.beamMaterial.opacity > 0.002;
           fixture.beam.scale.x *=
-            1 + (cfg.blurGlow - 0.5) * 0.14 * blend + trailBlur * 0.26;
+            1 +
+            (cfg.blurGlow - 0.5) * 0.14 * blend +
+            trailBlur * 0.26 +
+            ambientDepthLift * 0.1 * blend;
         }
       }
 
       const glowBoost =
-        0.58 + cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45 + trailBlur * 0.18);
+        0.58 +
+        cfg.blurGlow * (0.4 + sig * 0.5 + fixtureBeatPulse * 0.45 + trailBlur * 0.18) +
+        ambientDepthLift * 0.14 * blend;
       if (fixture.sourceGlowMaterial && fixture.sourceGlow) {
         if (!isLit) {
           fixture.sourceGlowMaterial.opacity = 0;
@@ -2248,7 +2495,11 @@ export class LightingManager {
             fixture.sourceGlowMaterial.opacity * finalScale * glowBoost
           );
           fixture.sourceGlow.visible = fixture.sourceGlowMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend + trailBlur * 0.22;
+          const s =
+            1 +
+            Math.max(0, cfg.blurGlow - 0.5) * 0.4 * blend +
+            trailBlur * 0.22 +
+            ambientDepthLift * 0.12 * blend;
           fixture.sourceGlow.scale.multiplyScalar(s);
         }
       }
@@ -2263,9 +2514,14 @@ export class LightingManager {
             fixture.rimFlareMaterial.opacity * finalScale * glowBoost
           );
           fixture.rimFlare.visible = fixture.rimFlareMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend + trailBlur * 0.24;
+          const s =
+            1 +
+            Math.max(0, cfg.blurGlow - 0.5) * 0.5 * blend +
+            trailBlur * 0.24 +
+            ambientDepthLift * 0.1 * blend;
           fixture.rimFlare.scale.x *= s;
-          fixture.rimFlare.scale.y *= 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend + trailBlur * 0.18;
+          fixture.rimFlare.scale.y *=
+            1 + Math.max(0, cfg.blurGlow - 0.5) * 0.3 * blend + trailBlur * 0.18;
         }
       }
       if (fixture.backdropHaloMaterial && fixture.backdropHalo) {
@@ -2279,7 +2535,11 @@ export class LightingManager {
             fixture.backdropHaloMaterial.opacity * finalScale * glowBoost
           );
           fixture.backdropHalo.visible = fixture.backdropHaloMaterial.opacity > 0.002;
-          const s = 1 + Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend + trailBlur * 0.2;
+          const s =
+            1 +
+            Math.max(0, cfg.blurGlow - 0.5) * 0.35 * blend +
+            trailBlur * 0.2 +
+            ambientDepthLift * 0.14 * blend;
           fixture.backdropHalo.scale.multiplyScalar(s);
         }
       }

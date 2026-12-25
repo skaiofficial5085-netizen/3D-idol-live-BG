@@ -213,8 +213,15 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
     setExportingHtml(true);
     try {
       let htmlText = '';
-      if (window.location.protocol === 'file:') {
+      const isAlreadyStandalone =
+        window.location.protocol === 'file:' ||
+        Boolean(document.querySelector('script[data-standalone="true"]'));
+
+      if (isAlreadyStandalone) {
         const clonedRoot = document.documentElement.cloneNode(true) as HTMLElement;
+        clonedRoot
+          .querySelectorAll('script[src*="_aistudio"], script[src*="/_aistudio-iframe.js"]')
+          .forEach((node) => node.remove());
         const appRoot = clonedRoot.querySelector('#root');
         if (appRoot) appRoot.innerHTML = '';
         htmlText = `<!doctype html>\n${clonedRoot.outerHTML}`;
@@ -227,7 +234,10 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
         if (!payload.includes('<div id="root">')) {
           throw new Error('Invalid standalone bundle');
         }
-        htmlText = payload;
+        htmlText = payload.replace(
+          /<script[^>]+src="[^"]*_aistudio[^"]*"[^>]*><\/script>/gi,
+          ''
+        );
       }
 
       triggerHtmlDownload(htmlText);

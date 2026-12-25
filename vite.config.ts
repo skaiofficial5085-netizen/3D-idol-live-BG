@@ -24,9 +24,13 @@ async function buildStandaloneHtml(rootDir: string): Promise<string> {
 
   const buildOutput = await viteBuild({
     configFile: false,
+    mode: 'production',
     root: rootDir,
     base: './',
     logLevel: 'silent',
+    define: {
+      'process.env.NODE_ENV': JSON.stringify('production'),
+    },
     plugins: [react(), tailwindcss()],
     resolve: {
       dedupe: ['react', 'react-dom'],
@@ -75,10 +79,15 @@ async function buildStandaloneHtml(rootDir: string): Promise<string> {
   const safeCss = cssBundle.replace(/<\/style/gi, '\\3c /style');
   const safeJs = jsBundle.replace(/<\/script/gi, '<\\/script');
 
-  let standalone = templateHtml.replace(
-    /<script\s+type="module"\s+src="\/src\/main\.tsx"\s*><\/script>/i,
-    '',
-  );
+  let standalone = templateHtml
+    .replace(
+      /<script\s+type="module"\s+src="\/src\/main\.tsx"\s*><\/script>/i,
+      '',
+    )
+    .replace(
+      /<script[^>]+src="[^"]*_aistudio[^"]*"[^>]*><\/script>/gi,
+      '',
+    );
 
   if (safeCss) {
     standalone = standalone.replace(
@@ -89,7 +98,7 @@ async function buildStandaloneHtml(rootDir: string): Promise<string> {
 
   standalone = standalone.replace(
     '</body>',
-    () => `  <script>\n${safeJs}\n  </script>\n  </body>`,
+    () => `  <script data-standalone="true">\n${safeJs}\n  </script>\n  </body>`,
   );
 
   return standalone;

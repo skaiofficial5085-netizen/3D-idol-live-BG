@@ -592,15 +592,19 @@ export default function App() {
     }
   }, [studioState.audioSyncOn]);
 
-  // Mirror the listener's active-source state so preset auto-modes and the
-  // canvas wake for ANY live source (Tracks, Tab/System, input, mic).
+  // Mirror the listener's active-source + Tracks playback state so the
+  // canvas wake and quick play button stay accurate for ANY live source
+  // (Tracks, Tab/System, input, mic), even while the console is hidden.
   useEffect(() => {
     if (!audioAnalyzer) {
       setAudioListening(false);
+      setAudioPlaying(false);
       return;
     }
     const sync = () => {
-      setAudioListening(audioAnalyzer.getListenerSnapshot().isListening);
+      const snapshot = audioAnalyzer.getListenerSnapshot();
+      setAudioListening(snapshot.isListening);
+      setAudioPlaying(snapshot.trackPlaying);
     };
     sync();
     return audioAnalyzer.subscribeListener(sync);

@@ -11,6 +11,7 @@ import {
   LightingVibe,
   LuxuryStudioState,
   StudioOverlayText,
+  StudioSceneId,
 } from './types';
 
 const STUDIO_STATE_STORAGE_KEY = 'greek-studio-lighting-state-v1';
@@ -21,6 +22,10 @@ const ZOOM_PRESETS = [50, 75, 100, 125, 150];
 type UiTheme = 'light' | 'dark';
 
 const INITIAL_STUDIO_STATE: LuxuryStudioState = {
+  activeScene: 'greek',
+  redPetalsOn: true,
+  redRugOn: false,
+  redDummyOn: false,
   ambientLightOn: true,
   keyLightOn: true,
   leftCornerLightOn: true,
@@ -51,9 +56,14 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   level: 'bright',
 };
 
+const DEFAULT_SCENE_HEADINGS: Record<StudioSceneId, string> = {
+  greek: 'Greek Ionic Columns & Marble Floor',
+  redLivestream: 'Studio Livestream Nền Đỏ',
+};
+
 const INITIAL_STUDIO_TEXT: StudioOverlayText = {
   eyebrow: 'Luxury 3D Studio Stage',
-  heading: 'Greek Ionic Columns & Marble Floor',
+  heading: DEFAULT_SCENE_HEADINGS.greek,
 };
 
 const AUTO_LIGHTING_SEQUENCE: Pick<LuxuryStudioState, 'vibe' | 'level'>[] = [
@@ -98,6 +108,10 @@ function isLightLevel(value: unknown): value is LightLevel {
 
 function isAccentPalette(value: unknown): value is AccentPalette {
   return value === 'bluePink' || value === 'violet' || value === 'cyan';
+}
+
+function isStudioSceneId(value: unknown): value is StudioSceneId {
+  return value === 'greek' || value === 'redLivestream';
 }
 
 function loadPersistedTheme(): UiTheme {
@@ -179,7 +193,24 @@ function loadPersistedStudioState(): LuxuryStudioState {
     hasInvalidValue = true;
   }
 
+  const readOptionalBoolean = (key: string, fallback: boolean) => {
+    if (!(key in savedState) || savedState[key] === undefined) return fallback;
+    return readBoolean(key, fallback);
+  };
+
   const restoredState: LuxuryStudioState = {
+    activeScene:
+      'activeScene' in savedState && savedState.activeScene !== undefined
+        ? readChoice(
+            'activeScene',
+            savedState.activeScene,
+            isStudioSceneId,
+            INITIAL_STUDIO_STATE.activeScene
+          )
+        : INITIAL_STUDIO_STATE.activeScene,
+    redPetalsOn: readOptionalBoolean('redPetalsOn', INITIAL_STUDIO_STATE.redPetalsOn),
+    redRugOn: readOptionalBoolean('redRugOn', INITIAL_STUDIO_STATE.redRugOn),
+    redDummyOn: readOptionalBoolean('redDummyOn', INITIAL_STUDIO_STATE.redDummyOn),
     ambientLightOn: readBoolean('ambientLightOn', INITIAL_STUDIO_STATE.ambientLightOn),
     keyLightOn: readBoolean('keyLightOn', INITIAL_STUDIO_STATE.keyLightOn),
     leftCornerLightOn: readBoolean(
@@ -534,7 +565,21 @@ export default function App() {
 
   const handleReset = useCallback(() => {
     manualSnapshotRef.current = null;
-    setStudioState(INITIAL_STUDIO_STATE);
+    setStudioState((prev) => ({
+      ...INITIAL_STUDIO_STATE,
+      activeScene: prev.activeScene,
+    }));
+  }, []);
+
+  const handleSelectScene = useCallback((scene: StudioSceneId) => {
+    setStudioState((prev) => (prev.activeScene === scene ? prev : { ...prev, activeScene: scene }));
+    setStudioText((prev) => {
+      const isDefaultHeading =
+        prev.heading === DEFAULT_SCENE_HEADINGS.greek ||
+        prev.heading === DEFAULT_SCENE_HEADINGS.redLivestream;
+      if (!isDefaultHeading) return prev;
+      return { ...prev, heading: DEFAULT_SCENE_HEADINGS[scene] };
+    });
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -689,6 +734,7 @@ export default function App() {
             onAudioPlaybackChange={handleAudioPlaybackChange}
             onRequestClose={() => setControlsVisible(false)}
             onTriggerBrightPeak={handleTriggerBrightPeak}
+            onSceneChange={handleSelectScene}
           />
         </aside>
       )}

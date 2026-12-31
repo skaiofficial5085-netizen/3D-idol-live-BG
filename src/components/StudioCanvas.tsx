@@ -5,10 +5,35 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { AudioAnalysisFrame, LuxuryStudioState } from '../types';
+import { AudioAnalysisFrame, AudioLightId, AudioSyncProfile, LuxuryStudioState } from '../types';
 import { AudioAnalyzer } from '../audio/AudioAnalyzer';
 import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
 import { LightingManager } from '../scene/LightingManager';
+import {
+  applyRedStudioRefProjection,
+  buildRedLivestreamStudioScene,
+  RedStudioSceneComponents,
+} from '../scene/RedStudioScene';
+import { RedLightingManager } from '../scene/RedLightingManager';
+
+interface StudioLightingController {
+  applyState: (state: LuxuryStudioState) => void;
+  setOnPeakDropComplete: (cb: (() => void) | null) => void;
+  setPeakDropTriggerId: (triggerId: number) => void;
+  setAudioAnalysis: (
+    frame: AudioAnalysisFrame | null,
+    enabled: boolean,
+    sensitivity: number,
+    smoothing: number,
+    fadeDurationMs: number,
+    nowMs: number,
+    profile?: AudioSyncProfile
+  ) => void;
+  getAudioChannelLevels: () => Record<AudioLightId, number>;
+  update: (deltaSeconds: number, elapsedSeconds: number) => boolean;
+  getBloomPulse: () => number;
+  dispose: () => void;
+}
 
 interface StudioCanvasProps {
   studioState: LuxuryStudioState;
@@ -45,6 +70,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onPeakDropComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
+  const activeScene = studioState.activeScene;
 
   const stateRef = useRef(studioState);
   stateRef.current = studioState;
@@ -58,7 +84,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onPeakDropCompleteRef.current = onPeakDropComplete;
 
   const scheduleRenderRef = useRef<(() => void) | null>(null);
-  const lightingManagerRef = useRef<LightingManager | null>(null);
+  const lightingManagerRef = useRef<StudioLightingController | null>(null);
   const cameraZoomRef = useRef<((zoomPercent: number) => void) | null>(null);
 
   useEffect(() => {
@@ -83,25 +109,35 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
+    const isRedStudio = activeScene === 'redLivestream';
     const isSoftwareGl = detectSoftwareWebGL();
     const initialWidth = Math.max(container.clientWidth, 320);
     const initialHeight = Math.max(container.clientHeight, 180);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf8f9fb);
-    const fog = new THREE.FogExp2(0xf8f9fb, 0.008);
+    scene.background = new THREE.Color(isRedStudio ? 0x62030a : 0xf8f9fb);
+    const fog = new THREE.FogExp2(isRedStudio ? 0x62030a : 0xf8f9fb, isRedStudio ? 0.03 : 0.008);
     scene.fog = fog;
 
     const camera = new THREE.PerspectiveCamera(
-      42,
+      isRedStudio ? 45 : 42,
       initialWidth / initialHeight,
-      0.1,
-      50
+      isRedStudio ? 0.05 : 0.1,
+      isRedStudio ? 60 : 50
     );
-    camera.position.set(0, 3.5, 11.2);
     const cameraTarget = new THREE.Vector3(0, 2.2, -0.5);
+    camera.position.set(0, 3.5, 11.2);
     const baseCameraOffset = camera.position.clone().sub(cameraTarget);
-    camera.lookAt(cameraTarget);
+    if (isRedStudio) {
+      applyRedStudioRefProjection(
+        camera,
+        initialWidth,
+        initialHeight,
+        stateRef.current.cameraZoomPercent
+      );
+    } else {
+      camera.lookAt(cameraTarget);
+    }
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -110,9 +146,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const pixelRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(initialWidth, initialHeight);
+    if (isRedStudio) {
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.06;
+      renderer.shadowMap.enabled = !isSoftwareGl && stateRef.current.shadowsEnabled;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     container.appendChild(renderer.domElement);
 
-    // Procedural Studio IBL Environment Reflections (gold stools, iron lantern, bevels)
+    // Procedural Studio IBL Environment Reflections (metal fixtures, gold stools, nails, mannequin stand)
     const roomEnvironment = new RoomEnvironment();
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRenderTarget = pmremGenerator.fromScene(roomEnvironment, 0.04);
@@ -121,19 +164,29 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     roomEnvironment.dispose();
     pmremGenerator.dispose();
 
-    const sceneComponents: FullStudioSceneComponents = buildFullStudioScene({
-      isSoftwareGl,
-      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
-    });
-    scene.add(sceneComponents.root);
+    let lightingManager: StudioLightingController;
+    if (isRedStudio) {
+      const redComponents: RedStudioSceneComponents = buildRedLivestreamStudioScene({
+        isSoftwareGl,
+        maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+      });
+      scene.add(redComponents.root);
+      lightingManager = new RedLightingManager(scene, renderer, fog, redComponents, isSoftwareGl);
+    } else {
+      const greekComponents: FullStudioSceneComponents = buildFullStudioScene({
+        isSoftwareGl,
+        maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+      });
+      scene.add(greekComponents.root);
+      lightingManager = new LightingManager(
+        scene,
+        renderer,
+        camera,
+        fog,
+        greekComponents.lanternPointLight
+      );
+    }
 
-    const lightingManager = new LightingManager(
-      scene,
-      renderer,
-      camera,
-      fog,
-      sceneComponents.lanternPointLight
-    );
     lightingManagerRef.current = lightingManager;
     lightingManager.setOnPeakDropComplete(() => onPeakDropCompleteRef.current?.());
     lightingManager.applyState(stateRef.current);
@@ -210,22 +263,36 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     };
     scheduleRenderRef.current = scheduleRender;
 
-    let currentZoomPercent = 100;
+    let currentZoomPercent = THREE.MathUtils.clamp(stateRef.current.cameraZoomPercent, 50, 150);
+    let animatedZoomPercent = currentZoomPercent;
     let cameraZoomAnimating = false;
     let cameraZoomStartTime = 0;
+    let cameraZoomStartValue = currentZoomPercent;
     const cameraZoomStartPosition = camera.position.clone();
     const cameraZoomTargetPosition = camera.position.clone();
+
+    if (!isRedStudio) {
+      camera.position
+        .copy(cameraTarget)
+        .addScaledVector(baseCameraOffset, 100 / currentZoomPercent);
+      camera.lookAt(cameraTarget);
+    }
+
     const updateCameraZoom = (zoomPercent: number) => {
       const safeZoomPercent = THREE.MathUtils.clamp(zoomPercent, 50, 150);
       if (safeZoomPercent === currentZoomPercent) return;
 
       currentZoomPercent = safeZoomPercent;
-      cameraZoomStartPosition.copy(camera.position);
-      cameraZoomTargetPosition
-        .copy(cameraTarget)
-        .addScaledVector(baseCameraOffset, 100 / safeZoomPercent);
       cameraZoomStartTime = performance.now();
       cameraZoomAnimating = true;
+      if (isRedStudio) {
+        cameraZoomStartValue = animatedZoomPercent;
+      } else {
+        cameraZoomStartPosition.copy(camera.position);
+        cameraZoomTargetPosition
+          .copy(cameraTarget)
+          .addScaledVector(baseCameraOffset, 100 / safeZoomPercent);
+      }
       scheduleRender();
     };
     cameraZoomRef.current = updateCameraZoom;
@@ -278,18 +345,28 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       }
 
       if (cameraZoomAnimating) {
-        const progress = THREE.MathUtils.clamp(
-          (nowFrame - cameraZoomStartTime) / 400,
-          0,
-          1
-        );
+        const progress = THREE.MathUtils.clamp((nowFrame - cameraZoomStartTime) / 400, 0, 1);
         const easedProgress = 1 - (1 - progress) ** 3;
-        camera.position.lerpVectors(
-          cameraZoomStartPosition,
-          cameraZoomTargetPosition,
-          easedProgress
-        );
-        camera.lookAt(cameraTarget);
+        if (isRedStudio && container) {
+          animatedZoomPercent = THREE.MathUtils.lerp(
+            cameraZoomStartValue,
+            currentZoomPercent,
+            easedProgress
+          );
+          applyRedStudioRefProjection(
+            camera,
+            Math.max(container.clientWidth, 1),
+            Math.max(container.clientHeight, 1),
+            animatedZoomPercent
+          );
+        } else {
+          camera.position.lerpVectors(
+            cameraZoomStartPosition,
+            cameraZoomTargetPosition,
+            easedProgress
+          );
+          camera.lookAt(cameraTarget);
+        }
         cameraZoomAnimating = progress < 1;
       }
 
@@ -325,8 +402,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       if (!container || disposed) return;
       const w = Math.max(container.clientWidth, 1);
       const h = Math.max(container.clientHeight, 1);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      if (isRedStudio) {
+        applyRedStudioRefProjection(camera, w, h, animatedZoomPercent);
+      } else {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
       renderer.setSize(w, h);
       if (composer && bloomPass) {
         composer.setSize(w, h);
@@ -409,7 +490,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [activeScene]);
 
   return <div ref={mountRef} className="w-full h-full block select-none cursor-default" />;
 };

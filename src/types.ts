@@ -129,7 +129,13 @@ export interface AudioAnalysisFrame {
   channelLevels?: Record<AudioLightId, number>;
 }
 
+export type StudioSceneId = 'greek' | 'redLivestream';
+
 export interface LuxuryStudioState {
+  activeScene: StudioSceneId;
+  redPetalsOn: boolean;
+  redRugOn: boolean;
+  redDummyOn: boolean;
   ambientLightOn: boolean;
   keyLightOn: boolean;
   leftCornerLightOn: boolean;

@@ -77,10 +77,45 @@ export interface AudioSyncProfile {
   channels: Record<AudioLightId, AudioLightChannelConfig>;
 }
 
+export type StudioTextFontId =
+  | 'playfair'
+  | 'cinzel'
+  | 'cormorant'
+  | 'oswald'
+  | 'jakarta'
+  | 'mono';
+
+export const STUDIO_TEXT_FONT_IDS: readonly StudioTextFontId[] = [
+  'playfair',
+  'cinzel',
+  'cormorant',
+  'oswald',
+  'jakarta',
+  'mono',
+];
+
+export const STUDIO_TEXT_FONT_FAMILIES: Record<StudioTextFontId, string> = {
+  playfair: '"Playfair Display", Georgia, serif',
+  cinzel: '"Cinzel", "Times New Roman", Georgia, serif',
+  cormorant: '"Cormorant Garamond", Georgia, serif',
+  oswald: '"Oswald", "Arial Narrow", ui-sans-serif, sans-serif',
+  jakarta: '"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif',
+  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+};
+
 export interface StudioOverlayText {
   eyebrow: string;
   heading: string;
+  font: StudioTextFontId;
+  eyebrowSize: number;
+  headingSize: number;
+  /** Horizontal anchor position on the stage in percent (5..95, 50 = center). */
+  posX: number;
+  /** Vertical anchor position on the stage in percent (4..92). */
+  posY: number;
 }
+
+export type StudioOverlayTextMap = Record<StudioSceneId, StudioOverlayText>;
 
 export interface AudioAnalysisFrame {
   /** Raw RMS amplitude of the waveform (0..1). */

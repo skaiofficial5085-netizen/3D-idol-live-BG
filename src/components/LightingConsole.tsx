@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   Lightbulb,
   LockKeyhole,
+  Move,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -37,8 +38,10 @@ import {
   LightLevel,
   LightingVibe,
   LuxuryStudioState,
+  STUDIO_TEXT_FONT_FAMILIES,
   StudioOverlayText,
   StudioSceneId,
+  StudioTextFontId,
 } from '../types';
 
 interface LightingConsoleProps {
@@ -48,6 +51,9 @@ interface LightingConsoleProps {
   onReset: () => void;
   titleText: StudioOverlayText;
   onTitleTextChange: (titleText: StudioOverlayText) => void;
+  onResetTitleText?: () => void;
+  textDragMode?: boolean;
+  onToggleTextDragMode?: () => void;
   fps: number | null;
   audioAnalyzer: AudioAnalyzer | null;
   audioAnalysis: AudioAnalysisFrame | null;
@@ -196,6 +202,27 @@ const BACKDROP_GELS = [
 
 const ZOOM_PRESETS = [50, 75, 100, 125, 150];
 
+const TEXT_FONT_OPTIONS: { id: StudioTextFontId; label: string; sample: string }[] = [
+  { id: 'playfair', label: 'Playfair', sample: 'Aa' },
+  { id: 'cinzel', label: 'Cinzel', sample: 'AA' },
+  { id: 'cormorant', label: 'Cormorant', sample: 'Aa' },
+  { id: 'oswald', label: 'Oswald', sample: 'AA' },
+  { id: 'jakarta', label: 'Jakarta', sample: 'Aa' },
+  { id: 'mono', label: 'Mono', sample: '01' },
+];
+
+const TEXT_POSITION_PRESETS: { label: string; posX: number; posY: number }[] = [
+  { label: 'Trên trái', posX: 12, posY: 12 },
+  { label: 'Trên giữa', posX: 50, posY: 13 },
+  { label: 'Trên phải', posX: 88, posY: 12 },
+  { label: 'Giữa trái', posX: 12, posY: 50 },
+  { label: 'Chính giữa', posX: 50, posY: 50 },
+  { label: 'Giữa phải', posX: 88, posY: 50 },
+  { label: 'Dưới trái', posX: 12, posY: 86 },
+  { label: 'Dưới giữa', posX: 50, posY: 86 },
+  { label: 'Dưới phải', posX: 88, posY: 86 },
+];
+
 const EXPORT_HTML_PIN = '0001';
 
 export const LightingConsole: React.FC<LightingConsoleProps> = ({
@@ -205,6 +232,9 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
   onReset,
   titleText,
   onTitleTextChange,
+  onResetTitleText,
+  textDragMode = false,
+  onToggleTextDragMode,
   fps,
   audioAnalyzer,
   audioAnalysis,
@@ -899,11 +929,35 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             />
           </div>
 
-          <div className="space-y-2.5 rounded-2xl border border-slate-900/8 bg-white/75 p-3 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <Type className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-              <span>Chữ hiển thị trên sân khấu</span>
+          <div className="space-y-3 rounded-2xl border border-slate-900/8 bg-white/75 p-3 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Type className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                <span className="truncate">Chữ sân khấu</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                    state.activeScene === 'redLivestream'
+                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                      : 'bg-slate-200/80 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {state.activeScene === 'redLivestream' ? 'Lưu riêng: Đỏ' : 'Lưu riêng: Hy Lạp'}
+                </span>
+                {onResetTitleText && (
+                  <button
+                    type="button"
+                    onClick={onResetTitleText}
+                    title="Đặt lại chữ của sân khấu này"
+                    className="cursor-pointer rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             </div>
+
             <div className="grid grid-cols-1 gap-2">
               <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                 <span>Nhãn nhỏ</span>
@@ -931,6 +985,157 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                   className="w-full rounded-xl border border-slate-900/10 bg-white/90 px-3 py-2 text-xs text-slate-900 outline-none transition-colors focus:border-amber-500 dark:border-white/10 dark:bg-slate-900/75 dark:text-slate-100"
                 />
               </label>
+            </div>
+
+            {/* Font Picker */}
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Font chữ
+              </span>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Chọn font chữ">
+                {TEXT_FONT_OPTIONS.map((opt) => {
+                  const active = titleText.font === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onTitleTextChange({ ...titleText, font: opt.id })}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border px-2 py-1.5 transition-all active:scale-[0.98] ${
+                        active
+                          ? 'border-slate-900 bg-slate-900 text-white shadow-sm dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
+                          : 'border-slate-900/8 bg-white/80 text-slate-700 hover:bg-white dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-200 dark:hover:bg-slate-700/80'
+                      }`}
+                    >
+                      <span
+                        style={{ fontFamily: STUDIO_TEXT_FONT_FAMILIES[opt.id] }}
+                        className="text-sm font-semibold leading-tight"
+                      >
+                        {opt.sample}
+                      </span>
+                      <span
+                        className={`text-[10px] leading-tight ${
+                          active ? 'text-white/80 dark:text-slate-900/80' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Size Sliders */}
+            <div className="grid grid-cols-2 gap-2">
+              <SliderControl
+                label="Cỡ nhãn nhỏ"
+                value={titleText.eyebrowSize}
+                min={8}
+                max={32}
+                step={1}
+                output={`${titleText.eyebrowSize} px`}
+                onChange={(eyebrowSize) => onTitleTextChange({ ...titleText, eyebrowSize })}
+              />
+              <SliderControl
+                label="Cỡ tiêu đề"
+                value={titleText.headingSize}
+                min={18}
+                max={120}
+                step={1}
+                output={`${titleText.headingSize} px`}
+                onChange={(headingSize) => onTitleTextChange({ ...titleText, headingSize })}
+              />
+            </div>
+
+            {/* Position Controls: Quick 3x3 Snap + X/Y Sliders + Direct Drag Toggle */}
+            <div className="space-y-2 border-t border-slate-900/8 pt-2.5 dark:border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Vị trí chữ
+                </span>
+                {onToggleTextDragMode && (
+                  <button
+                    type="button"
+                    aria-pressed={textDragMode}
+                    onClick={onToggleTextDragMode}
+                    className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition-all active:scale-[0.98] ${
+                      textDragMode
+                        ? 'border-amber-500 bg-amber-500 text-slate-950 shadow-sm'
+                        : 'border-slate-900/10 bg-white/80 text-slate-700 hover:bg-white dark:border-white/10 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Move className="h-3 w-3" />
+                    <span>{textDragMode ? 'Đang bật kéo' : 'Kéo trực tiếp'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-[auto_1fr] items-center gap-2.5">
+                {/* 3x3 Anchor Pad */}
+                <div
+                  className="grid grid-cols-3 gap-1 rounded-xl border border-slate-900/8 bg-slate-100/75 p-1.5 dark:border-white/10 dark:bg-slate-900/60"
+                  role="group"
+                  aria-label="Chọn nhanh vị trí chữ"
+                >
+                  {TEXT_POSITION_PRESETS.map((preset) => {
+                    const isNear =
+                      Math.abs(titleText.posX - preset.posX) <= 8 &&
+                      Math.abs(titleText.posY - preset.posY) <= 8;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        title={preset.label}
+                        aria-label={preset.label}
+                        aria-pressed={isNear}
+                        onClick={() =>
+                          onTitleTextChange({
+                            ...titleText,
+                            posX: preset.posX,
+                            posY: preset.posY,
+                          })
+                        }
+                        className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-all active:scale-95 ${
+                          isNear
+                            ? 'bg-slate-900 dark:bg-amber-500'
+                            : 'bg-white/80 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            isNear
+                              ? 'bg-amber-400 dark:bg-slate-950'
+                              : 'bg-slate-400 dark:bg-slate-500'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Fine X / Y Sliders */}
+                <div className="space-y-1.5">
+                  <SliderControl
+                    label="Ngang (X)"
+                    value={titleText.posX}
+                    min={5}
+                    max={95}
+                    step={0.5}
+                    output={`${Math.round(titleText.posX)}%`}
+                    onChange={(posX) => onTitleTextChange({ ...titleText, posX })}
+                  />
+                  <SliderControl
+                    label="Dọc (Y)"
+                    value={titleText.posY}
+                    min={4}
+                    max={92}
+                    step={0.5}
+                    output={`${Math.round(titleText.posY)}%`}
+                    onChange={(posY) => onTitleTextChange({ ...titleText, posY })}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </section>

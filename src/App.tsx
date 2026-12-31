@@ -13,8 +13,12 @@ import {
   RED_LOOK_IDS,
   RedFixtureTintMap,
   RedLookId,
+  STUDIO_TEXT_FONT_FAMILIES,
+  STUDIO_TEXT_FONT_IDS,
   StudioOverlayText,
+  StudioOverlayTextMap,
   StudioSceneId,
+  StudioTextFontId,
 } from './types';
 import {
   createDefaultRedFixtureGains,
@@ -28,7 +32,8 @@ import {
 } from './scene/redLightingLooks';
 
 const STUDIO_STATE_STORAGE_KEY = 'greek-studio-lighting-state-v1';
-const STUDIO_TEXT_STORAGE_KEY = 'greek-studio-overlay-text-v1';
+const STUDIO_TEXT_STORAGE_KEY_LEGACY = 'greek-studio-overlay-text-v1';
+const STUDIO_TEXT_STORAGE_KEY = 'greek-studio-overlay-text-v2';
 const STUDIO_THEME_STORAGE_KEY = 'greek-studio-theme-v1';
 const ZOOM_PRESETS = [50, 75, 100, 125, 150];
 
@@ -83,14 +88,25 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   level: 'bright',
 };
 
-const DEFAULT_SCENE_HEADINGS: Record<StudioSceneId, string> = {
-  greek: 'Greek Ionic Columns & Marble Floor',
-  redLivestream: 'S - W O R L D   0 0 1',
-};
-
-const INITIAL_STUDIO_TEXT: StudioOverlayText = {
-  eyebrow: 'Luxury 3D Studio Stage',
-  heading: DEFAULT_SCENE_HEADINGS.greek,
+const DEFAULT_STUDIO_TEXT_MAP: StudioOverlayTextMap = {
+  greek: {
+    eyebrow: 'Luxury 3D Studio Stage',
+    heading: 'Greek Ionic Columns & Marble Floor',
+    font: 'playfair',
+    eyebrowSize: 12,
+    headingSize: 56,
+    posX: 50,
+    posY: 13,
+  },
+  redLivestream: {
+    eyebrow: 'Luxury 3D Studio Stage',
+    heading: 'S - W O R L D   0 0 1',
+    font: 'cinzel',
+    eyebrowSize: 12,
+    headingSize: 64,
+    posX: 50,
+    posY: 13,
+  },
 };
 
 const AUTO_LIGHTING_SEQUENCE: Pick<LuxuryStudioState, 'vibe' | 'level'>[] = [
@@ -143,6 +159,10 @@ function isStudioSceneId(value: unknown): value is StudioSceneId {
 
 function isRedLookId(value: unknown): value is RedLookId {
   return typeof value === 'string' && (RED_LOOK_IDS as readonly string[]).includes(value);
+}
+
+function isStudioTextFontId(value: unknown): value is StudioTextFontId {
+  return typeof value === 'string' && (STUDIO_TEXT_FONT_IDS as readonly string[]).includes(value);
 }
 
 function loadPersistedTheme(): UiTheme {
@@ -413,50 +433,78 @@ function loadPersistedStudioState(): LuxuryStudioState {
   return restoredState;
 }
 
-function loadPersistedStudioText(): StudioOverlayText {
-  let serializedText: string | null;
+function sanitizeStudioTextEntry(
+  raw: unknown,
+  fallback: StudioOverlayText
+): StudioOverlayText {
+  if (!isRecord(raw)) return fallback;
+  const readClamped = (value: unknown, fb: number, min: number, max: number) =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? clamp(value, min, max)
+      : fb;
+
+  return {
+    eyebrow:
+      typeof raw.eyebrow === 'string' && raw.eyebrow.length <= 48
+        ? raw.eyebrow
+        : fallback.eyebrow,
+    heading:
+      typeof raw.heading === 'string' && raw.heading.length <= 80
+        ? raw.heading
+        : fallback.heading,
+    font: isStudioTextFontId(raw.font) ? raw.font : fallback.font,
+    eyebrowSize: Math.round(readClamped(raw.eyebrowSize, fallback.eyebrowSize, 8, 32)),
+    headingSize: Math.round(readClamped(raw.headingSize, fallback.headingSize, 18, 120)),
+    posX: Number(readClamped(raw.posX, fallback.posX, 5, 95).toFixed(1)),
+    posY: Number(readClamped(raw.posY, fallback.posY, 4, 92).toFixed(1)),
+  };
+}
+
+function loadPersistedStudioTexts(): StudioOverlayTextMap {
   try {
-    serializedText = window.localStorage.getItem(STUDIO_TEXT_STORAGE_KEY);
+    const serializedV2 = window.localStorage.getItem(STUDIO_TEXT_STORAGE_KEY);
+    if (serializedV2) {
+      const parsed: unknown = JSON.parse(serializedV2);
+      if (isRecord(parsed)) {
+        return {
+          greek: sanitizeStudioTextEntry(parsed.greek, DEFAULT_STUDIO_TEXT_MAP.greek),
+          redLivestream: sanitizeStudioTextEntry(
+            parsed.redLivestream,
+            DEFAULT_STUDIO_TEXT_MAP.redLivestream
+          ),
+        };
+      }
+    }
+
+    // One-time migration from legacy single-text storage into Greek Studio
+    const serializedLegacy = window.localStorage.getItem(STUDIO_TEXT_STORAGE_KEY_LEGACY);
+    if (serializedLegacy) {
+      const parsedLegacy: unknown = JSON.parse(serializedLegacy);
+      if (isRecord(parsedLegacy)) {
+        return {
+          greek: sanitizeStudioTextEntry(parsedLegacy, DEFAULT_STUDIO_TEXT_MAP.greek),
+          redLivestream: DEFAULT_STUDIO_TEXT_MAP.redLivestream,
+        };
+      }
+    }
   } catch (error) {
     console.error('Unable to read saved studio title text.', error);
-    return INITIAL_STUDIO_TEXT;
   }
-  if (!serializedText) return INITIAL_STUDIO_TEXT;
-
-  let savedText: unknown;
-  try {
-    savedText = JSON.parse(serializedText);
-  } catch (error) {
-    console.error('Saved studio title text is not valid JSON.', error);
-    return INITIAL_STUDIO_TEXT;
-  }
-  if (!isRecord(savedText)) {
-    console.warn('Saved studio title text has an invalid shape; using defaults.');
-    return INITIAL_STUDIO_TEXT;
-  }
-
-  const eyebrow = savedText.eyebrow;
-  const heading = savedText.heading;
-  const isValidEyebrow = typeof eyebrow === 'string' && eyebrow.length <= 48;
-  const isValidHeading = typeof heading === 'string' && heading.length <= 80;
-  if (!isValidEyebrow || !isValidHeading) {
-    console.warn('Some saved studio title text was invalid and has been reset.');
-  }
-  return {
-    eyebrow: isValidEyebrow ? eyebrow : INITIAL_STUDIO_TEXT.eyebrow,
-    heading: isValidHeading ? heading : INITIAL_STUDIO_TEXT.heading,
-  };
+  return DEFAULT_STUDIO_TEXT_MAP;
 }
 
 export default function App() {
   const [studioState, setStudioState] = useState<LuxuryStudioState>(loadPersistedStudioState);
   const [fps, setFps] = useState<number | null>(null);
-  const [studioText, setStudioText] = useState<StudioOverlayText>(loadPersistedStudioText);
+  const [studioTexts, setStudioTexts] = useState<StudioOverlayTextMap>(loadPersistedStudioTexts);
+  const [textDragMode, setTextDragMode] = useState(false);
   const [theme, setTheme] = useState<UiTheme>(loadPersistedTheme);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [titleVisible, setTitleVisible] = useState(true);
   const [allUiHidden, setAllUiHidden] = useState(false);
   const [showRestoreHint, setShowRestoreHint] = useState(false);
+  const stageMainRef = useRef<HTMLElement>(null);
+  const textDraggingRef = useRef(false);
   const [audioAnalyzer, setAudioAnalyzer] = useState<AudioAnalyzer | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioListening, setAudioListening] = useState(false);
@@ -716,13 +764,61 @@ export default function App() {
 
   const handleSelectScene = useCallback((scene: StudioSceneId) => {
     setStudioState((prev) => (prev.activeScene === scene ? prev : { ...prev, activeScene: scene }));
-    setStudioText((prev) => {
-      const isDefaultHeading =
-        prev.heading === DEFAULT_SCENE_HEADINGS.greek ||
-        prev.heading === DEFAULT_SCENE_HEADINGS.redLivestream;
-      if (!isDefaultHeading) return prev;
-      return { ...prev, heading: DEFAULT_SCENE_HEADINGS[scene] };
-    });
+  }, []);
+
+  const handleUpdateActiveStudioText = useCallback((nextText: StudioOverlayText) => {
+    const activeScene = studioStateRef.current.activeScene;
+    setStudioTexts((prev) => ({ ...prev, [activeScene]: nextText }));
+  }, []);
+
+  const handleResetActiveStudioText = useCallback(() => {
+    const activeScene = studioStateRef.current.activeScene;
+    setStudioTexts((prev) => ({ ...prev, [activeScene]: DEFAULT_STUDIO_TEXT_MAP[activeScene] }));
+  }, []);
+
+  const handleStageTextPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!textDragMode) return;
+      event.preventDefault();
+      event.stopPropagation();
+      textDraggingRef.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [textDragMode]
+  );
+
+  const handleStageTextPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!textDraggingRef.current || !stageMainRef.current) return;
+      const rect = stageMainRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const posX = Number(
+        clamp(((event.clientX - rect.left) / rect.width) * 100, 5, 95).toFixed(1)
+      );
+      const posY = Number(
+        clamp(((event.clientY - rect.top) / rect.height) * 100, 4, 92).toFixed(1)
+      );
+      const activeScene = studioStateRef.current.activeScene;
+      setStudioTexts((prev) => ({
+        ...prev,
+        [activeScene]: {
+          ...prev[activeScene],
+          posX,
+          posY,
+        },
+      }));
+    },
+    []
+  );
+
+  const handleStageTextPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (!textDraggingRef.current) return;
+    textDraggingRef.current = false;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -730,6 +826,7 @@ export default function App() {
   }, []);
 
   const hideAllUi = useCallback(() => {
+    setTextDragMode(false);
     setAllUiHidden(true);
     setShowRestoreHint(true);
   }, []);
@@ -838,22 +935,24 @@ export default function App() {
   }, [studioState]);
 
   useEffect(() => {
-    const saveText = () => {
+    const saveTexts = () => {
       window.clearTimeout(timeoutId);
       try {
-        window.localStorage.setItem(STUDIO_TEXT_STORAGE_KEY, JSON.stringify(studioText));
+        window.localStorage.setItem(STUDIO_TEXT_STORAGE_KEY, JSON.stringify(studioTexts));
       } catch (error) {
         console.error('Unable to save studio title text locally.', error);
       }
     };
-    const timeoutId = window.setTimeout(saveText, 150);
-    window.addEventListener('pagehide', saveText);
+    const timeoutId = window.setTimeout(saveTexts, 150);
+    window.addEventListener('pagehide', saveTexts);
 
     return () => {
       window.clearTimeout(timeoutId);
-      window.removeEventListener('pagehide', saveText);
+      window.removeEventListener('pagehide', saveTexts);
     };
-  }, [studioText]);
+  }, [studioTexts]);
+
+  const activeStudioText = studioTexts[studioState.activeScene];
 
   return (
     <div className="studio-marble-backdrop flex h-dvh w-screen flex-col-reverse overflow-hidden font-sans text-slate-800 transition-colors duration-200 select-none dark:text-slate-100 lg:flex-row">
@@ -867,8 +966,14 @@ export default function App() {
             state={studioState}
             onChange={setStudioState}
             onReset={handleReset}
-            titleText={studioText}
-            onTitleTextChange={setStudioText}
+            titleText={activeStudioText}
+            onTitleTextChange={handleUpdateActiveStudioText}
+            onResetTitleText={handleResetActiveStudioText}
+            textDragMode={textDragMode}
+            onToggleTextDragMode={() => {
+              setTitleVisible(true);
+              setTextDragMode((prev) => !prev);
+            }}
             fps={fps}
             audioAnalyzer={audioAnalyzer}
             audioAnalysis={audioAnalysis}
@@ -883,6 +988,7 @@ export default function App() {
       )}
 
       <main
+        ref={stageMainRef}
         onDoubleClick={() => {
           if (allUiHidden) restoreAllUi();
         }}
@@ -907,32 +1013,71 @@ export default function App() {
           </div>
         )}
 
-        {!allUiHidden && titleVisible && (studioText.eyebrow || studioText.heading) && (() => {
+        {!allUiHidden && titleVisible && (activeStudioText.eyebrow || activeStudioText.heading) && (() => {
           const lightInk = studioState.level === 'dark';
+          const fontFamily = STUDIO_TEXT_FONT_FAMILIES[activeStudioText.font];
+          const align =
+            activeStudioText.posX < 34
+              ? 'left'
+              : activeStudioText.posX > 66
+                ? 'right'
+                : 'center';
+          const itemsAlign =
+            align === 'left'
+              ? 'items-start'
+              : align === 'right'
+                ? 'items-end'
+                : 'items-center';
           return (
             <div
-              className="pointer-events-none absolute inset-x-0 top-[11%] z-10 flex select-none flex-col items-center justify-center px-6 text-center sm:top-[13%] sm:px-12"
+              onPointerDown={handleStageTextPointerDown}
+              onPointerMove={handleStageTextPointerMove}
+              onPointerUp={handleStageTextPointerUp}
+              onPointerCancel={handleStageTextPointerUp}
+              style={{
+                left: `${activeStudioText.posX}%`,
+                top: `${activeStudioText.posY}%`,
+                transform: `translate(-${activeStudioText.posX}%, -${activeStudioText.posY}%)`,
+                textAlign: align,
+                fontFamily,
+              }}
+              className={`absolute z-10 flex max-w-[92%] select-none flex-col px-3 py-1.5 transition-shadow ${itemsAlign} ${
+                textDragMode
+                  ? 'pointer-events-auto cursor-move touch-none rounded-2xl border border-dashed border-amber-400/90 bg-slate-950/20 ring-2 ring-amber-400/35 backdrop-blur-[2px]'
+                  : 'pointer-events-none'
+              }`}
             >
-              {studioText.eyebrow && (
+              {textDragMode && (
+                <span className="mb-1 rounded-md bg-amber-500 px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-wide text-slate-950 shadow-sm">
+                  Kéo để đặt vị trí · X {Math.round(activeStudioText.posX)}% · Y {Math.round(activeStudioText.posY)}%
+                </span>
+              )}
+              {activeStudioText.eyebrow && (
                 <span
-                  className={`max-w-[min(92vw,42rem)] font-mono text-[10px] font-medium uppercase tracking-[0.42em] sm:text-xs ${
+                  style={{
+                    fontSize: `min(${activeStudioText.eyebrowSize}px, ${Math.max(9, Number((activeStudioText.eyebrowSize * 0.34).toFixed(2)))}vw)`,
+                  }}
+                  className={`max-w-[min(90vw,44rem)] font-medium uppercase leading-snug tracking-[0.38em] ${
                     lightInk
                       ? 'text-[#fff4e8]/85 drop-shadow-[0_1px_10px_rgba(0,0,0,0.65)]'
                       : 'text-slate-900/75 drop-shadow-[0_1px_8px_rgba(255,255,255,0.85)]'
                   }`}
                 >
-                  {studioText.eyebrow}
+                  {activeStudioText.eyebrow}
                 </span>
               )}
-              {studioText.heading && (
+              {activeStudioText.heading && (
                 <h1
-                  className={`mt-1.5 max-w-[min(94vw,62rem)] whitespace-nowrap font-serif text-3xl font-medium leading-none tracking-[0.14em] sm:mt-2 sm:text-6xl lg:text-7xl ${
+                  style={{
+                    fontSize: `min(${activeStudioText.headingSize}px, ${Math.max(14, Number((activeStudioText.headingSize * 0.145).toFixed(2)))}vw)`,
+                  }}
+                  className={`mt-1 max-w-[min(92vw,72rem)] whitespace-nowrap font-medium leading-none tracking-[0.14em] ${
                     lightInk
                       ? 'text-[#fff8f0] drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)]'
                       : 'text-[#260609]/90 drop-shadow-[0_1px_12px_rgba(255,255,255,0.45)]'
                   }`}
                 >
-                  {studioText.heading}
+                  {activeStudioText.heading}
                 </h1>
               )}
             </div>

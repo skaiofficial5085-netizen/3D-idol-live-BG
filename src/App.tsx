@@ -10,6 +10,8 @@ import {
   LightLevel,
   LightingVibe,
   LuxuryStudioState,
+  RED_LOOK_IDS,
+  RedLookId,
   StudioOverlayText,
   StudioSceneId,
 } from './types';
@@ -26,6 +28,8 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   redPetalsOn: true,
   redRugOn: false,
   redDummyOn: false,
+  redLook: 'auto',
+  redHideFixtures: true,
   ambientLightOn: true,
   keyLightOn: true,
   leftCornerLightOn: true,
@@ -114,6 +118,10 @@ function isStudioSceneId(value: unknown): value is StudioSceneId {
   return value === 'greek' || value === 'redLivestream';
 }
 
+function isRedLookId(value: unknown): value is RedLookId {
+  return typeof value === 'string' && (RED_LOOK_IDS as readonly string[]).includes(value);
+}
+
 function loadPersistedTheme(): UiTheme {
   try {
     const saved = window.localStorage.getItem(STUDIO_THEME_STORAGE_KEY);
@@ -198,6 +206,15 @@ function loadPersistedStudioState(): LuxuryStudioState {
     return readBoolean(key, fallback);
   };
 
+  const readOptionalChoice = <T extends string,>(
+    key: string,
+    isValid: (candidate: unknown) => candidate is T,
+    fallback: T
+  ): T => {
+    if (!(key in savedState) || savedState[key] === undefined) return fallback;
+    return readChoice(key, savedState[key], isValid, fallback);
+  };
+
   const restoredState: LuxuryStudioState = {
     activeScene:
       'activeScene' in savedState && savedState.activeScene !== undefined
@@ -211,6 +228,15 @@ function loadPersistedStudioState(): LuxuryStudioState {
     redPetalsOn: readOptionalBoolean('redPetalsOn', INITIAL_STUDIO_STATE.redPetalsOn),
     redRugOn: readOptionalBoolean('redRugOn', INITIAL_STUDIO_STATE.redRugOn),
     redDummyOn: readOptionalBoolean('redDummyOn', INITIAL_STUDIO_STATE.redDummyOn),
+    redLook: readOptionalChoice(
+      'redLook',
+      isRedLookId,
+      INITIAL_STUDIO_STATE.redLook
+    ),
+    redHideFixtures: readOptionalBoolean(
+      'redHideFixtures',
+      INITIAL_STUDIO_STATE.redHideFixtures
+    ),
     ambientLightOn: readBoolean('ambientLightOn', INITIAL_STUDIO_STATE.ambientLightOn),
     keyLightOn: readBoolean('keyLightOn', INITIAL_STUDIO_STATE.keyLightOn),
     leftCornerLightOn: readBoolean(

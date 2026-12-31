@@ -131,11 +131,32 @@ export interface AudioAnalysisFrame {
 
 export type StudioSceneId = 'greek' | 'redLivestream';
 
+export type RedLookId =
+  | 'auto'
+  | 'highKeyCrimson'
+  | 'blackoutBlueCone'
+  | 'amberRimDark'
+  | 'magentaBacklight'
+  | 'fullStageReveal';
+
+export const RED_LOOK_IDS: readonly RedLookId[] = [
+  'auto',
+  'highKeyCrimson',
+  'blackoutBlueCone',
+  'amberRimDark',
+  'magentaBacklight',
+  'fullStageReveal',
+];
+
 export interface LuxuryStudioState {
   activeScene: StudioSceneId;
   redPetalsOn: boolean;
   redRugOn: boolean;
   redDummyOn: boolean;
+  /** Red Studio only: active lighting look. `auto` lets the Red manager follow the music. */
+  redLook: RedLookId;
+  /** Red Studio only: hide physical fixture models while keeping lights, beams and glow. */
+  redHideFixtures: boolean;
   ambientLightOn: boolean;
   keyLightOn: boolean;
   leftCornerLightOn: boolean;

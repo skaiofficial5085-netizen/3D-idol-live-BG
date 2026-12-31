@@ -6,10 +6,12 @@ import {
   LightLevel,
   LightingVibe,
   LuxuryStudioState,
+  RedLookId,
 } from '../types';
 import { AUDIO_LIGHT_IDS, createDefaultAudioProfile } from '../audio/audioPresets';
 import { createSoftGlowTexture } from './proceduralTextures';
 import { RED_STUDIO_WALL_Z, RedStudioSceneComponents } from './RedStudioScene';
+import { getRedLookPreset, RedLookFixtureId, RedLookPresetId } from './redLightingLooks';
 
 type RedCueKey = 'KEY' | 'FILL' | 'TOP' | 'RIM_L' | 'RIM_R' | 'BACKDROP';
 
@@ -70,39 +72,14 @@ const DROP_DIM_ROTATION: readonly (readonly RedCueKey[])[] = [
   ['KEY'],
 ];
 
-// S-WORLD 001 Matte Crimson Wall & Void Contrast Table
-const RED_BG_COLORS: Record<LightingVibe, Record<LightLevel, number>> = {
-  neutral: { bright: 0x62030a, medium: 0x2e0409, dark: 0x070204 },
-  warm: { bright: 0x680609, medium: 0x330706, dark: 0x080302 },
-  cool: { bright: 0x2a0818, medium: 0x130616, dark: 0x04030b },
-  sunset: { bright: 0x5f0a1d, medium: 0x2c0714, dark: 0x070208 },
+// S-WORLD 001 Master dimmer on top of the selected look.
+// Looks define the actual stage style; the shared dark/medium/bright buttons
+// remain a meaningful manual master dimmer without breaking any look.
+const RED_LOOK_LEVEL_SCALE: Record<LightLevel, { light: number; backdrop: number }> = {
+  dark: { light: 0.58, backdrop: 0.78 },
+  medium: { light: 0.82, backdrop: 0.9 },
+  bright: { light: 1, backdrop: 1 },
 };
-
-// S-WORLD 001 Physical Intensity Spec (Section 5)
-const RED_LEVEL_EXPOSURE: Record<LightLevel, number> = {
-  dark: 0.72,
-  medium: 0.92,
-  bright: 1.05,
-};
-
-const RED_LEVEL_AMBIENT: Record<LightLevel, [number, number]> = {
-  dark: [0.03, 0.065],
-  medium: [0.27, 0.5],
-  bright: [0.65, 1.25],
-};
-
-const RED_LEVEL_INTENSITIES = {
-  key: { dark: 0.34, medium: 1.02, bright: 1.55 },
-  warmSpot: { dark: 2.2, medium: 2.9, bright: 3.8 },
-  fill: { dark: 0.0, medium: 0.48, bright: 1.2 },
-  top: { dark: 0.42, medium: 1.15, bright: 2.0 },
-  // Hard warm/amber rim is the signature soul of S-WORLD 001 — strongest in dark!
-  rim: { dark: 3.45, medium: 2.65, bright: 2.05 },
-  // Low side floor & petal wash
-  corner: { dark: 1.9, medium: 2.2, bright: 2.45 },
-  // Rear wooden scaffolding grazing wash
-  woodAccent: { dark: 1.85, medium: 2.25, bright: 2.85 },
-} as const;
 
 // S-WORLD 001 Signature Hard Amber Rim Color
 const HARD_AMBER_RIM_HEX = 0xffbe6b;
@@ -177,10 +154,12 @@ function createInitialCueState(): RedCueState {
 }
 
 interface RedPhysicalFixture {
-  id: 'warmSpot' | 'fill' | 'top' | 'rimL' | 'rimR' | 'corner' | 'woodAccent';
+  id: RedLookFixtureId;
   audioId: AudioLightId;
   cueKey?: RedCueKey;
   group: THREE.Group;
+  /** Physical fixture model (housing/softbox/barrel/lens). Hidden when "đèn tàn hình" is on. */
+  bodyGroup: THREE.Group;
   spot: THREE.SpotLight;
   targetObj: THREE.Object3D;
   emissiveMat: THREE.MeshBasicMaterial;
@@ -219,6 +198,8 @@ export class RedLightingManager {
   // Group 3: Overhead Tight Backdrop Cone Spot (Barn Doors aimed straight down at S-WORLD 001)
   private readonly backdropRig = new THREE.Group();
   private readonly backdropHead = new THREE.Group();
+  /** Physical housing/doors/lens of the overhead cone fixture, hidden in "tàn hình" mode. */
+  private readonly backdropBody = new THREE.Group();
   private readonly backdropDoors: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly backdropSpot: THREE.SpotLight;
   private readonly backdropTarget = new THREE.Object3D();
@@ -271,6 +252,12 @@ export class RedLightingManager {
   private level: LightLevel = 'bright';
   private lastObservedLevel: LightLevel = 'bright';
   private currentVibe: LightingVibe = 'neutral';
+  private redLook: RedLookId = 'auto';
+  private activeLookId: RedLookPresetId = 'highKeyCrimson';
+  private fixturesHidden = true;
+  private lastAutoLookSwitchMs = 0;
+  private lastAutoLookPhase: AudioAnalysisFrame['phase'] = 'intro';
+  private readonly tintColor = new THREE.Color();
   private lastPeakDropTriggerId = 0;
   private latestStateSnapshot: LuxuryStudioState | null = null;
   private onPeakDropComplete: (() => void) | null = null;
@@ -414,6 +401,7 @@ export class RedLightingManager {
     this.renderer = renderer;
     this.fog = fog;
     this.components = components;
+    const initialLook = getRedLookPreset('highKeyCrimson');
 
     this.glowTexture = createSoftGlowTexture();
     // Open cone oriented along +Z (origin at apex)
@@ -424,11 +412,18 @@ export class RedLightingManager {
     this.stage.add(this.lightRig);
 
     // Group 5: Ambient / Hemisphere (controls Open High-Key vs Deep Void Solo contrast)
-    this.ambientLight = new THREE.AmbientLight(0xfff5f0, 0.65);
-    this.hemiLight = new THREE.HemisphereLight('#fff7f2', '#521015', 1.25);
+    this.ambientLight = new THREE.AmbientLight(
+      initialLook.ambient.color,
+      initialLook.ambient.intensity
+    );
+    this.hemiLight = new THREE.HemisphereLight(
+      initialLook.hemi.sky,
+      initialLook.hemi.ground,
+      initialLook.hemi.intensity
+    );
 
     // Group 1: Neutral Front Softbox Key Light (5200K-5600K so skin stays clean, never muddy red)
-    this.keyLight = new THREE.DirectionalLight('#f6f8fc', 1.55);
+    this.keyLight = new THREE.DirectionalLight(initialLook.key.color, initialLook.key.intensity);
     this.keyLight.position.set(-1.35, 4.45, 2.55);
     this.keyLight.target.position.set(0.08, 1.05, -0.45);
     this.keyLight.castShadow = !isSoftwareGl;
@@ -452,8 +447,8 @@ export class RedLightingManager {
       audioId: 'lantern',
       pos: [-2.55, 3.65, 1.25],
       target: [0.25, 1.55, -1.75],
-      color: 0xffb86c,
-      intensity: RED_LEVEL_INTENSITIES.warmSpot.bright,
+      color: initialLook.fixtures.warmSpot.color,
+      intensity: initialLook.fixtures.warmSpot.intensity,
       angle: Math.PI / 5.5,
       penumbra: 0.85,
       isSoftbox: false,
@@ -465,8 +460,8 @@ export class RedLightingManager {
       cueKey: 'FILL',
       pos: [2.75, 2.95, 1.65],
       target: [0.05, 1.15, -0.5],
-      color: 0xe6effc,
-      intensity: RED_LEVEL_INTENSITIES.fill.bright,
+      color: initialLook.fixtures.fill.color,
+      intensity: initialLook.fixtures.fill.intensity,
       angle: Math.PI / 4.2,
       penumbra: 0.9,
       isSoftbox: true,
@@ -478,8 +473,8 @@ export class RedLightingManager {
       cueKey: 'TOP',
       pos: [0.08, 4.35, 0.25],
       target: [0.08, 0.95, -0.55],
-      color: 0xf9fafb,
-      intensity: RED_LEVEL_INTENSITIES.top.bright,
+      color: initialLook.fixtures.top.color,
+      intensity: initialLook.fixtures.top.intensity,
       angle: Math.PI / 4.8,
       penumbra: 0.82,
       isSoftbox: true,
@@ -494,8 +489,8 @@ export class RedLightingManager {
       cueKey: 'RIM_L',
       pos: [-2.05, 3.45, -1.62],
       target: [-0.15, 1.15, 0.15],
-      color: HARD_AMBER_RIM_HEX,
-      intensity: RED_LEVEL_INTENSITIES.rim.bright,
+      color: initialLook.fixtures.rimL.color,
+      intensity: initialLook.fixtures.rimL.intensity,
       angle: Math.PI / 6.2,
       penumbra: 0.38,
       isSoftbox: false,
@@ -507,8 +502,8 @@ export class RedLightingManager {
       cueKey: 'RIM_R',
       pos: [2.25, 3.45, -1.62],
       target: [0.28, 1.15, 0.15],
-      color: HARD_AMBER_HIGHLIGHT_HEX,
-      intensity: RED_LEVEL_INTENSITIES.rim.bright,
+      color: initialLook.fixtures.rimR.color,
+      intensity: initialLook.fixtures.rimR.intensity,
       angle: Math.PI / 6.2,
       penumbra: 0.38,
       isSoftbox: false,
@@ -523,8 +518,8 @@ export class RedLightingManager {
       audioId: 'corner',
       pos: [-2.75, 1.05, 1.15],
       target: [-0.75, components.tableTopY + 0.12, -0.35],
-      color: 0xffd5a8,
-      intensity: RED_LEVEL_INTENSITIES.corner.bright,
+      color: initialLook.fixtures.corner.color,
+      intensity: initialLook.fixtures.corner.intensity,
       angle: Math.PI / 4.8,
       penumbra: 0.72,
       isSoftbox: false,
@@ -535,8 +530,8 @@ export class RedLightingManager {
       audioId: 'columns',
       pos: [1.95, 0.92, 0.95],
       target: [0.18, components.platformTopY + 0.85, -1.35],
-      color: 0xffcfa0,
-      intensity: RED_LEVEL_INTENSITIES.woodAccent.bright,
+      color: initialLook.fixtures.woodAccent.color,
+      intensity: initialLook.fixtures.woodAccent.intensity,
       angle: Math.PI / 4.2,
       penumbra: 0.78,
       isSoftbox: false,
@@ -550,10 +545,13 @@ export class RedLightingManager {
       metalness: 0.8,
       envMapIntensity: 0.9,
     });
+    // All physical fixture meshes live inside backdropBody so "đèn tàn hình" can hide
+    // the whole housing while keeping the SpotLight, volumetric cone, glow and halo.
+    this.backdropHead.add(this.backdropBody);
     const mountPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.45, 12), housingMat);
     mountPipe.position.set(0, 0.32, 0);
-    this.backdropHead.add(mountPipe);
-    this.backdropHead.add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.24), housingMat));
+    this.backdropBody.add(mountPipe);
+    this.backdropBody.add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.24), housingMat));
 
     const doorGeoH = new THREE.BoxGeometry(0.28, 0.015, 0.18);
     const doorGeoV = new THREE.BoxGeometry(0.015, 0.24, 0.18);
@@ -566,16 +564,18 @@ export class RedLightingManager {
     const rightDoor = new THREE.Mesh(doorGeoV, housingMat);
     rightDoor.position.set(0.17, 0, 0.16);
     this.backdropDoors.push(topDoor, botDoor, leftDoor, rightDoor);
-    this.backdropHead.add(topDoor, botDoor, leftDoor, rightDoor);
+    this.backdropBody.add(topDoor, botDoor, leftDoor, rightDoor);
 
-    this.backdropLensMat = new THREE.MeshBasicMaterial({ color: MOOD_PALETTES.idleCrimson.backdrop });
+    this.backdropLensMat = new THREE.MeshBasicMaterial({
+      color: initialLook.backdrop.color,
+    });
     const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.22), this.backdropLensMat);
     lens.position.z = 0.125;
-    this.backdropHead.add(lens);
+    this.backdropBody.add(lens);
 
     this.backdropGlowMat = new THREE.SpriteMaterial({
       map: this.glowTexture,
-      color: MOOD_PALETTES.idleCrimson.backdrop,
+      color: initialLook.backdrop.color,
       transparent: true,
       opacity: 0.55,
       blending: THREE.AdditiveBlending,
@@ -589,7 +589,7 @@ export class RedLightingManager {
 
     this.backdropConeMat = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(MOOD_PALETTES.idleCrimson.backdrop) },
+        uColor: { value: new THREE.Color(initialLook.backdrop.color) },
         uOpacity: { value: 0.065 },
         uTime: { value: 0 },
         uPhase: { value: 1.7 },
@@ -608,11 +608,11 @@ export class RedLightingManager {
 
     this.backdropTarget.position.set(0.08, 2.22, RED_STUDIO_WALL_Z + 0.04);
     this.backdropSpot = new THREE.SpotLight(
-      MOOD_PALETTES.idleCrimson.backdrop,
+      initialLook.backdrop.color,
       10,
       12,
-      THREE.MathUtils.degToRad(32),
-      0.52,
+      THREE.MathUtils.degToRad(initialLook.backdrop.angleDeg),
+      initialLook.backdrop.penumbra,
       2.0
     );
     this.backdropSpot.position.set(0, 0, 0.12);
@@ -626,7 +626,7 @@ export class RedLightingManager {
     // Tight triangular/dome wall halo centered right over S-WORLD 001 lettering
     this.backdropHaloMat = new THREE.SpriteMaterial({
       map: this.glowTexture,
-      color: MOOD_PALETTES.idleCrimson.backdrop,
+      color: initialLook.backdrop.color,
       transparent: true,
       opacity: 0.22,
       blending: THREE.AdditiveBlending,
@@ -638,6 +638,7 @@ export class RedLightingManager {
     this.backdropHaloSprite.scale.set(2.3, 2.0, 1);
 
     this.lightRig.add(this.backdropRig, this.backdropTarget, this.backdropHaloSprite);
+    this.applyFixtureVisibility();
   }
 
   private createFixture(config: {
@@ -646,7 +647,7 @@ export class RedLightingManager {
     cueKey?: RedCueKey;
     pos: [number, number, number];
     target: [number, number, number];
-    color: number;
+    color: string | number;
     intensity: number;
     angle: number;
     penumbra: number;
@@ -655,6 +656,7 @@ export class RedLightingManager {
   }) {
     const group = new THREE.Group();
     group.position.set(...config.pos);
+    const bodyGroup = new THREE.Group();
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0x1b2026,
@@ -665,18 +667,19 @@ export class RedLightingManager {
     const emissiveMat = new THREE.MeshBasicMaterial({ color: config.color });
 
     if (config.isSoftbox) {
-      group.add(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 0.16), bodyMat));
+      bodyGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 0.16), bodyMat));
       const face = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.38), emissiveMat);
       face.position.z = 0.085;
-      group.add(face);
+      bodyGroup.add(face);
     } else {
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.1, 0.32, 16), bodyMat);
       barrel.rotation.x = Math.PI / 2;
-      group.add(barrel);
+      bodyGroup.add(barrel);
       const lens = new THREE.Mesh(new THREE.CircleGeometry(0.132, 16), emissiveMat);
       lens.position.z = 0.165;
-      group.add(lens);
+      bodyGroup.add(lens);
     }
+    group.add(bodyGroup);
 
     const glowMat = new THREE.SpriteMaterial({
       map: this.glowTexture,
@@ -737,6 +740,7 @@ export class RedLightingManager {
       audioId: config.audioId,
       cueKey: config.cueKey,
       group,
+      bodyGroup,
       spot,
       targetObj,
       emissiveMat,
@@ -821,6 +825,18 @@ export class RedLightingManager {
     };
   }
 
+  private applyFixtureVisibility() {
+    const modelsVisible = !this.fixturesHidden;
+    for (const f of this.fixtures) {
+      f.bodyGroup.visible = modelsVisible;
+    }
+    this.backdropBody.visible = modelsVisible;
+  }
+
+  private isFocusedLook(): boolean {
+    return getRedLookPreset(this.activeLookId).focused;
+  }
+
   private mapBackdropDistance(stateDist: number): number {
     // Overhead ceiling distance from the back wall (0.55..2.05m keeps tight cone on S-WORLD 001)
     return THREE.MathUtils.clamp(
@@ -831,74 +847,78 @@ export class RedLightingManager {
   }
 
   private applyLevelTargets(state: LuxuryStudioState, level: LightLevel) {
-    const [amb, hemi] = RED_LEVEL_AMBIENT[level];
-    const palette = this.getVibeColors(state.vibe);
-    const bgHex = RED_BG_COLORS[state.vibe][level];
+    const look = getRedLookPreset(this.activeLookId);
+    const vibe = this.getVibeColors(state.vibe);
+    const levelScale = RED_LOOK_LEVEL_SCALE[level];
+    const lightScale = levelScale.light;
 
     this.currentVibe = state.vibe;
-    this.targetBgColor.setHex(bgHex);
-    this.targetAmbientColor.setHex(palette.ambient);
-    this.targetKeyColor.setHex(palette.key);
-    this.targetAmbient = state.ambientLightOn ? amb : 0;
-    this.targetHemi = state.ambientLightOn ? hemi : 0;
-    this.targetKey = state.keyLightOn ? RED_LEVEL_INTENSITIES.key[level] : 0;
-    this.targetExposure = RED_LEVEL_EXPOSURE[level];
-    this.targetEnvIntensity =
-      !state.ambientLightOn || level === 'dark'
-        ? 0.02
-        : level === 'medium'
-          ? 0.14
-          : 0.28;
-    this.targetFogDensity =
-      level === 'dark' ? 0.036 : level === 'medium' ? 0.028 : 0.022;
+    this.targetBgColor.set(look.background);
+    this.targetAmbientColor.set(look.ambient.color);
+    this.targetKeyColor.set(look.key.color);
 
-    // Normalize 0..1200 lm shared slider to S-WORLD 001 cone spot scale (5.5..7.5 in dark!)
-    const normalizedPower = THREE.MathUtils.clamp(state.backdropPowerLumens / 100, 0, 12);
-    const darkBoost = level === 'dark' ? 1.55 : level === 'medium' ? 1.25 : 1.0;
-    this.targetBackdropPower = state.backdropLightOn
-      ? Math.max(0.8, normalizedPower * 1.45 * darkBoost)
-      : 0;
-    if (state.backdropPowerLumens <= 1) this.targetBackdropPower = 0;
+    this.hemiLight.color.set(look.hemi.sky);
+    this.hemiLight.groundColor.set(look.hemi.ground);
 
-    // Respect user gel color; when still on default cream and bright crimson intro, show tight neutral-crimson contrast
-    this.targetBackdropColor.set(state.backdropColor);
+    this.targetAmbient = state.ambientLightOn ? look.ambient.intensity * lightScale : 0;
+    this.targetHemi = state.ambientLightOn ? look.hemi.intensity * lightScale : 0;
+    this.targetKey = state.keyLightOn ? look.key.intensity * lightScale : 0;
+    const exposureLevelScale = level === 'dark' ? 0.92 : level === 'medium' ? 0.96 : 1;
+    this.targetExposure = look.exposure * exposureLevelScale;
+    this.targetEnvIntensity = state.ambientLightOn ? look.envIntensity : 0.02;
+    this.targetFogDensity = look.fogDensity;
 
-    // S-WORLD 001 cone geometry defaults: tight in Dark (26°-34°), wider in Medium/Bright (38°-48°)
-    const userAngleDeg = THREE.MathUtils.radToDeg(state.backdropBeamAngle);
-    const specOffsetDeg = level === 'dark' ? -8 : level === 'medium' ? 4 : 10;
-    const minDeg = level === 'dark' ? 24 : 34;
-    const maxDeg = level === 'dark' ? 42 : 60;
+    // Backdrop cone: Auto uses the active look's cone preset; a manual look uses the
+    // user's live backdrop controls (the UI pre-fills them from the look on selection).
+    const useLookBackdrop = this.redLook === 'auto';
+    const bdPowerLumens = useLookBackdrop
+      ? look.backdrop.powerLumens
+      : state.backdropPowerLumens;
+    const bdAngleDeg = useLookBackdrop
+      ? look.backdrop.angleDeg
+      : THREE.MathUtils.radToDeg(state.backdropBeamAngle);
+    const bdPenumbra = useLookBackdrop ? look.backdrop.penumbra : state.backdropPenumbra;
+    const bdDistance = useLookBackdrop ? look.backdrop.distance : state.backdropDistance;
+    const bdColor = useLookBackdrop ? look.backdrop.color : state.backdropColor;
+
+    const normalizedPower = THREE.MathUtils.clamp(bdPowerLumens / 100, 0, 12);
+    this.targetBackdropPower =
+      state.backdropLightOn && bdPowerLumens > 1
+        ? Math.max(0.8, normalizedPower * 1.45) * levelScale.backdrop
+        : 0;
+    this.targetBackdropColor.set(bdColor);
     this.targetBackdropAngle = THREE.MathUtils.degToRad(
-      THREE.MathUtils.clamp(userAngleDeg + specOffsetDeg, minDeg, maxDeg)
+      THREE.MathUtils.clamp(bdAngleDeg, 20, 62)
     );
-    const penScale = level === 'dark' ? 0.62 : level === 'medium' ? 0.85 : 1.0;
-    this.targetBackdropPenumbra = THREE.MathUtils.clamp(
-      state.backdropPenumbra * penScale,
-      0.32,
-      0.92
-    );
-    this.targetBackdropDist = this.mapBackdropDistance(state.backdropDistance);
+    this.targetBackdropPenumbra = THREE.MathUtils.clamp(bdPenumbra, 0.15, 0.95);
+    this.targetBackdropDist = this.mapBackdropDistance(bdDistance);
+
+    const enabled: Record<RedLookFixtureId, boolean> = {
+      warmSpot: state.lanternLightOn,
+      fill: state.fillLightOn,
+      top: state.topLightOn,
+      rimL: state.rimLightOn,
+      rimR: state.rimLightOn,
+      corner: state.leftCornerLightOn,
+      woodAccent: state.columnLightsOn,
+    };
+    const washTintByFixture: Partial<Record<RedLookFixtureId, number>> = {
+      warmSpot: vibe.warmSpot,
+      fill: vibe.fill,
+      top: vibe.top,
+      corner: vibe.corner,
+      woodAccent: vibe.woodAccent,
+    };
 
     for (const f of this.fixtures) {
-      if (f.id === 'warmSpot') {
-        f.targetIntensity = state.lanternLightOn ? RED_LEVEL_INTENSITIES.warmSpot[level] : 0;
-        f.targetColor.setHex(palette.warmSpot);
-      } else if (f.id === 'fill') {
-        f.targetIntensity =
-          state.fillLightOn && level !== 'dark' ? RED_LEVEL_INTENSITIES.fill[level] : 0;
-        f.targetColor.setHex(palette.fill);
-      } else if (f.id === 'top') {
-        f.targetIntensity = state.topLightOn ? RED_LEVEL_INTENSITIES.top[level] : 0;
-        f.targetColor.setHex(palette.top);
-      } else if (f.id === 'rimL' || f.id === 'rimR') {
-        f.targetIntensity = state.rimLightOn ? RED_LEVEL_INTENSITIES.rim[level] : 0;
-        f.targetColor.setHex(palette.rim);
-      } else if (f.id === 'corner') {
-        f.targetIntensity = state.leftCornerLightOn ? RED_LEVEL_INTENSITIES.corner[level] : 0;
-        f.targetColor.setHex(palette.corner);
-      } else if (f.id === 'woodAccent') {
-        f.targetIntensity = state.columnLightsOn ? RED_LEVEL_INTENSITIES.woodAccent[level] : 0;
-        f.targetColor.setHex(palette.woodAccent);
+      const preset = look.fixtures[f.id];
+      f.targetIntensity = enabled[f.id] ? preset.intensity * lightScale : 0;
+      f.targetColor.set(preset.color);
+      const tintHex = washTintByFixture[f.id];
+      // Vibe stays a subtle wash tint; rim/key keep the exact look palette.
+      if (tintHex !== undefined && state.vibe !== 'neutral') {
+        this.tintColor.setHex(tintHex);
+        f.targetColor.lerp(this.tintColor, 0.22);
       }
     }
   }
@@ -970,8 +990,10 @@ export class RedLightingManager {
     this.shadowsEnabled = state.shadowsEnabled;
     this.showBeams = state.lightBeamsOn;
     this.autoCycleOn = state.autoCycleOn;
+    this.fixturesHidden = state.redHideFixtures;
     this.renderer.shadowMap.enabled = state.shadowsEnabled;
     this.keyLight.castShadow = state.shadowsEnabled;
+    this.applyFixtureVisibility();
 
     // Sync toggleable Red Studio props immediately
     this.components.petals.visible = state.redPetalsOn;
@@ -979,31 +1001,43 @@ export class RedLightingManager {
     this.components.dummy.visible = state.redDummyOn;
 
     const wasInitialized = this.hasInitialized;
-    const enteringBrightPeak =
-      wasInitialized && state.level === 'bright' && this.lastObservedLevel !== 'bright';
+    const lookControlChanged = state.redLook !== this.redLook;
+    this.redLook = state.redLook;
 
-    if (this.peakDropActive && state.level === 'bright') {
-      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
-      this.applyLevelTargets(state, 'dark');
-      this.lastObservedLevel = 'bright';
-      return;
+    let desiredLook = this.activeLookId;
+    if (state.redLook !== 'auto') {
+      desiredLook = state.redLook;
+    } else if (!this.audioActive || this.audioBlend <= 0.002) {
+      // Auto without music rests on the signature High-key Crimson look.
+      desiredLook = 'highKeyCrimson';
+    }
+    const lookChanged = desiredLook !== this.activeLookId;
+    if (lookChanged) {
+      this.activeLookId = desiredLook;
     }
 
-    if (this.peakDropActive && state.level !== 'bright') {
+    if (this.peakDropActive) {
+      if (state.level === 'bright') {
+        this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+        this.applyLevelTargets(state, 'dark');
+        this.lastObservedLevel = 'bright';
+        return;
+      }
       this.peakDropActive = false;
     }
 
-    if (enteringBrightPeak) {
-      this.beginPeakDropDown(state);
-      return;
-    }
-
     this.captureTransitionStart();
-    // S-WORLD 001: Switching straight from bright/medium → dark uses a punchy 360ms cut
-    const fastDarkCut = wasInitialized && state.level === 'dark' && this.lastObservedLevel !== 'dark';
-    this.transitionDurationMs = fastDarkCut
-      ? Math.min(420, Math.max(220, state.fadeDurationMs * 0.3))
-      : THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    const fastDarkCut =
+      wasInitialized && state.level === 'dark' && this.lastObservedLevel !== 'dark';
+    if (lookControlChanged || lookChanged) {
+      // Crisp but smooth reveal cuts between looks (matches the reference videos).
+      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs * 0.5, 380, 900);
+    } else if (fastDarkCut) {
+      // S-WORLD 001: Switching straight from bright/medium -> dark uses a punchy cut.
+      this.transitionDurationMs = Math.min(420, Math.max(220, state.fadeDurationMs * 0.3));
+    } else {
+      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
+    }
 
     this.level = state.level;
     this.applyLevelTargets(state, state.level);
@@ -1011,6 +1045,9 @@ export class RedLightingManager {
     this.transitionActive = wasInitialized;
     this.hasInitialized = true;
     this.lastObservedLevel = state.level;
+    if (lookChanged) {
+      this.lastAutoLookSwitchMs = this.transitionStartTime;
+    }
 
     if (!wasInitialized) {
       this.applyTransitionFrame(1, 0);
@@ -1047,6 +1084,8 @@ export class RedLightingManager {
         this.activeCuePresetName = '';
         this.progressiveLift = 0.25;
         this.lastSilhouetteBeat = -1;
+        this.lastAutoLookSwitchMs = 0;
+        this.lastAutoLookPhase = 'intro';
       }
     }
 
@@ -1127,7 +1166,8 @@ export class RedLightingManager {
   }
 
   public getBloomPulse(): number {
-    const beamFactor = this.showBeams && this.level !== 'bright' ? 0.5 : 0;
+    const beamFactor =
+      this.showBeams || this.isFocusedLook() || this.level === 'dark' ? 0.5 : 0;
     if (this.audioBlend <= 0.002 || !this.audioFrame) return beamFactor * 0.26;
     const rimPeak = Math.max(
       this.cueSignalLevels.RIM_L * this.cueStates.RIM_L.currentInt,
@@ -1190,6 +1230,94 @@ export class RedLightingManager {
       this.moodBackdropColorB.setHex(MOOD_PALETTES.climaxCrimson.backdrop);
       this.moodWashColor.setHex(MOOD_PALETTES.idleCrimson.wash);
     }
+  }
+
+  private transitionToLook(nextLookId: RedLookPresetId, durationMs: number) {
+    if (nextLookId === this.activeLookId) return;
+    const state = this.latestStateSnapshot;
+    if (!state) {
+      this.activeLookId = nextLookId;
+      return;
+    }
+    this.captureTransitionStart();
+    this.activeLookId = nextLookId;
+    this.applyLevelTargets(state, state.level);
+    this.transitionStartTime = performance.now();
+    this.transitionDurationMs = THREE.MathUtils.clamp(durationMs, 200, 5000);
+    this.transitionActive = true;
+    this.lastAutoLookSwitchMs = this.transitionStartTime;
+    this.lastAutoLookPhase = this.audioFrame?.phase ?? 'intro';
+  }
+
+  private updateAutoLook(nowMs: number) {
+    if (this.redLook !== 'auto') return;
+    if (!this.audioActive || !this.audioFrame || this.audioBlend <= 0.002) {
+      this.transitionToLook('highKeyCrimson', 900);
+      return;
+    }
+
+    const frame = this.audioFrame;
+    const preset = this.audioProfile.preset;
+    const phase = frame.phase;
+    const energy = THREE.MathUtils.clamp(frame.energy * 0.55 + this.smoothVol * 0.45, 0, 1);
+    const beatCount = Math.max(0, frame.beatCount);
+    let target: RedLookPresetId;
+    let durationMs: number;
+    let cooldownMs: number;
+
+    if (preset === 'cinematicContrast') {
+      // Êm dịu: slow cinematic look progression on 8-beat phrases.
+      durationMs = 1100;
+      cooldownMs = 1500;
+      if (phase === 'drop') {
+        target = 'fullStageReveal';
+      } else if (phase === 'groove') {
+        target = Math.floor(beatCount / 8) % 3 === 0 ? 'magentaBacklight' : 'highKeyCrimson';
+      } else if (phase === 'build') {
+        target = Math.floor(beatCount / 8) % 2 === 0 ? 'amberRimDark' : 'blackoutBlueCone';
+      } else {
+        target = energy > 0.34 ? 'highKeyCrimson' : 'amberRimDark';
+      }
+    } else if (preset === 'stageGroove') {
+      // Linh hoạt: punchy reference-video cuts on bars, full reveal on drops.
+      durationMs = phase === 'drop' ? 380 : 520;
+      cooldownMs = phase === 'drop' ? 300 : 560;
+      if (phase === 'drop') {
+        const bar = Math.floor(beatCount / 4) % 3;
+        target =
+          bar === 1 ? 'blackoutBlueCone' : bar === 2 ? 'magentaBacklight' : 'fullStageReveal';
+      } else if (phase === 'build') {
+        target = Math.floor(beatCount / 4) % 2 === 0 ? 'amberRimDark' : 'magentaBacklight';
+      } else if (phase === 'groove') {
+        const bar = Math.floor(beatCount / 8) % 3;
+        target = bar === 0 ? 'highKeyCrimson' : bar === 1 ? 'fullStageReveal' : 'magentaBacklight';
+      } else {
+        target = energy > 0.4 ? 'highKeyCrimson' : 'amberRimDark';
+      }
+    } else {
+      // Mặc định: keep signature High-key Crimson, cut to dark interludes on
+      // builds and open into full crimson stage reveals on drops.
+      durationMs = 700;
+      cooldownMs = 850;
+      if (phase === 'drop') {
+        target = 'fullStageReveal';
+      } else if (phase === 'build') {
+        target =
+          Math.floor(beatCount / 8) % 2 === 0 ? 'amberRimDark' : 'highKeyCrimson';
+      } else if (phase === 'groove') {
+        const bar = Math.floor(beatCount / 8) % 4;
+        target = bar === 3 ? 'magentaBacklight' : bar === 1 ? 'fullStageReveal' : 'highKeyCrimson';
+      } else {
+        target = energy > 0.3 ? 'highKeyCrimson' : 'amberRimDark';
+      }
+    }
+
+    const phaseChanged = phase !== this.lastAutoLookPhase;
+    const cooldownElapsed = nowMs - this.lastAutoLookSwitchMs >= cooldownMs;
+    if (target !== this.activeLookId && (cooldownElapsed || phaseChanged)) {
+      this.transitionToLook(target, durationMs);
+    }
+    this.lastAutoLookPhase = phase;
   }
 
   private updateFrequencyCoordinators(deltaSeconds: number, nowMs: number) {
@@ -1697,6 +1825,8 @@ export class RedLightingManager {
     const frame = this.audioFrame;
     const isDynamicMode = this.audioProfile.preset === 'stageGroove' && blend > 0.002;
     const beatPulse = this.audioBeatPulse;
+    const look = getRedLookPreset(this.activeLookId);
+    const focusedLook = look.focused;
     const ambDepthLift =
       blend > 0.002 ? THREE.MathUtils.clamp((1 - this.ambientBassMul) * 2, 0, 1) : 0;
 
@@ -1709,13 +1839,9 @@ export class RedLightingManager {
       const ambMul = THREE.MathUtils.lerp(1, this.ambientBassMul, blend);
       this.ambientLight.intensity *= ambMul;
       this.hemiLight.intensity *= ambMul;
-      if (this.level === 'dark') {
-        this.ambientLight.intensity = Math.min(this.ambientLight.intensity, 0.036);
-        this.hemiLight.intensity = Math.min(this.hemiLight.intensity, 0.068);
-      }
       this.fog.density += ambDepthLift * 0.005 * blend;
       this.renderer.toneMappingExposure = Math.min(
-        this.level === 'dark' ? 0.78 : 1.1,
+        this.targetExposure + 0.14,
         this.renderer.toneMappingExposure + (frame.rmsEnvelope * 0.045 + beatPulse * 0.028) * blend
       );
     }
@@ -1750,15 +1876,15 @@ export class RedLightingManager {
             1.25
           );
           f.spot.intensity *= mul;
-          if (this.audioProfile.preset !== 'luxuryBright') {
-            f.spot.color.lerp(this.moodWashColor, 0.36 * blend);
+          if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
+            f.spot.color.lerp(this.moodWashColor, 0.24 * blend);
           }
         } else if (f.id === 'woodAccent') {
           // Rule 2 (leading layer): Mid % staggered ahead of Key + Progressive Color Lift
           const woodMul = THREE.MathUtils.lerp(0.65, 1.35, this.midColumnFollow) * progressiveWashMul;
           f.spot.intensity *= THREE.MathUtils.lerp(1, woodMul, blend);
-          if (this.audioProfile.preset !== 'luxuryBright') {
-            f.spot.color.lerp(this.moodWashColor, 0.52 * blend);
+          if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
+            f.spot.color.lerp(this.moodWashColor, 0.3 * blend);
           }
         } else if (f.id === 'warmSpot') {
           f.spot.intensity *= THREE.MathUtils.lerp(1, 0.85 + this.smoothVol * 0.36, blend);
@@ -1776,11 +1902,13 @@ export class RedLightingManager {
           // During Silhouette Cut, boost rim slightly for crisp backlit contour!
           const silBoost = THREE.MathUtils.lerp(1, 1.38, (1 - this.silhouetteMul) * blend);
           f.spot.intensity *= THREE.MathUtils.lerp(1, rimMod, blend) * cueGate * silBoost;
-          // Lock rim color firmly to Hard Warm Amber (#ffbe6b ↔ #ffd180)
-          this.moodTempColor
-            .copy(this.amberRimColor)
-            .lerp(this.amberRimHighlight, Math.min(1, sig + frame.peakTransient * 0.4));
-          f.spot.color.lerp(this.moodTempColor, 0.85);
+          // Lock rim color to the look's palette (amber rims stay amber; Magenta look keeps its pink/violet rim)
+          if (this.activeLookId !== 'magentaBacklight') {
+            this.moodTempColor
+              .copy(this.amberRimColor)
+              .lerp(this.amberRimHighlight, Math.min(1, sig + frame.peakTransient * 0.4));
+            f.spot.color.lerp(this.moodTempColor, 0.85);
+          }
         } else {
           const beatGain = isDynamicMode ? beatPulse * 0.22 : 0;
           const mod = THREE.MathUtils.lerp(0.82, 1.22, sig) + beatGain;
@@ -1814,14 +1942,18 @@ export class RedLightingManager {
 
       const isRim = f.id === 'rimL' || f.id === 'rimR';
       const beamBase =
-        this.showBeams || (isDynamicMode && isLit) || (isRim && this.level === 'dark')
-          ? this.level === 'dark'
+        this.showBeams || (isDynamicMode && isLit) || focusedLook || (isRim && this.level === 'dark')
+          ? focusedLook
             ? isRim
-              ? 0.072
-              : 0.055
-            : this.level === 'medium'
-              ? 0.036
-              : 0.02
+              ? 0.078
+              : 0.052
+            : this.level === 'dark'
+              ? isRim
+                ? 0.072
+                : 0.055
+              : this.level === 'medium'
+                ? 0.036
+                : 0.02
           : 0.0;
       const coneOpacity = isLit ? beamBase * (0.35 + normInt * 0.9) * cueGate : 0;
       f.coneMesh.visible = coneOpacity > 0.002;
@@ -1861,11 +1993,11 @@ export class RedLightingManager {
         bdCueGate *
         bdSilDim;
 
-      if (this.audioProfile.preset !== 'luxuryBright') {
+      if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
         this.moodTempColor
           .copy(this.moodBackdropColorA)
           .lerp(this.moodBackdropColorB, this.audioColorPhase);
-        this.backdropSpot.color.lerp(this.moodTempColor, 0.72 * blend);
+        this.backdropSpot.color.lerp(this.moodTempColor, 0.22 * blend);
       }
     }
 
@@ -1894,13 +2026,20 @@ export class RedLightingManager {
       .sub(this.backdropRig.position);
     const bdLen = Math.max(0.6, bdDistVec.length());
     const bdRad = Math.tan(this.backdropSpot.angle) * bdLen * 0.78;
-    // Show signature triangular light cone in Dark mode, Dynamic mode, or when Beams toggled on
+    // Show the signature volumetric cone in focused looks, Dark mode, Dynamic mode or when Beams is on
     this.backdropConeMesh.visible =
-      bdAlive && (this.showBeams || this.level === 'dark' || isDynamicMode);
+      bdAlive && (this.showBeams || focusedLook || this.level === 'dark' || isDynamicMode);
     this.backdropConeMesh.scale.set(bdRad, bdRad, bdLen * 1.12);
     this.backdropConeMat.uniforms.uColor.value.copy(this.backdropSpot.color);
+    const coneBaseOpacity = this.showBeams
+      ? Math.max(0.06, look.beamOpacity)
+      : focusedLook
+        ? look.beamOpacity
+        : this.level === 'dark'
+          ? Math.max(0.06, look.beamOpacity * 0.85)
+          : look.beamOpacity * 0.55;
     this.backdropConeMat.uniforms.uOpacity.value = bdAlive
-      ? (this.showBeams ? 0.082 : this.level === 'dark' ? 0.068 : 0.042) * bdCueGate
+      ? coneBaseOpacity * bdCueGate
       : 0;
     this.backdropConeMat.uniforms.uTime.value = elapsedSeconds;
 
@@ -1912,7 +2051,12 @@ export class RedLightingManager {
     );
     this.backdropHaloMat.color.copy(this.backdropSpot.color);
     this.backdropHaloMat.opacity = bdAlive
-      ? Math.min(0.32, (this.level === 'dark' ? 0.25 : 0.18) * bdCueGate * (1 + ambDepthLift * 0.18))
+      ? Math.min(
+          0.32,
+          (focusedLook ? 0.26 : this.level === 'dark' ? 0.25 : 0.18) *
+            bdCueGate *
+            (1 + ambDepthLift * 0.18)
+        )
       : 0;
     this.backdropHaloSprite.visible = this.backdropHaloMat.opacity > 0.002;
   }
@@ -1932,6 +2076,10 @@ export class RedLightingManager {
       this.audioBeatPulse = 0;
     }
 
+    this.updateFrequencyCoordinators(deltaSeconds, nowMs);
+    this.updateAutoLook(nowMs);
+    this.updateCueEngine(nowMs, deltaSeconds);
+
     const rawProgress = this.peakDropActive
       ? THREE.MathUtils.clamp((nowMs - this.peakDropStartTime) / this.peakDropDurationMs, 0, 1)
       : this.transitionActive
@@ -1942,8 +2090,6 @@ export class RedLightingManager {
       : rawProgress * rawProgress * (3 - 2 * rawProgress);
 
     this.applyTransitionFrame(easedProgress, elapsedSeconds);
-    this.updateFrequencyCoordinators(deltaSeconds, nowMs);
-    this.updateCueEngine(nowMs, deltaSeconds);
     this.applyAudioOverlayAndVfx(elapsedSeconds);
 
     if (!this.audioActive && this.audioBlend <= 0.002) {
@@ -1976,6 +2122,7 @@ export class RedLightingManager {
       this.autoCycleOn ||
       this.showBeams ||
       this.level === 'dark' ||
+      this.isFocusedLook() ||
       this.audioBlend > 0.002 ||
       Math.abs(this.audioBlendTarget - this.audioBlend) > 0.002 ||
       this.audioBeatPulse > 0.002

@@ -156,7 +156,8 @@ export type RedFixtureId =
   | 'rimL'
   | 'rimR'
   | 'corner'
-  | 'woodAccent';
+  | 'woodAccent'
+  | 'leftBeam';
 
 export type RedFixtureGainMap = Record<RedFixtureId, number>;
 export type RedFixtureTintMap = Partial<Record<RedFixtureId, string>>;

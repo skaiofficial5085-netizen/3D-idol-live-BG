@@ -85,7 +85,7 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
 
 const DEFAULT_SCENE_HEADINGS: Record<StudioSceneId, string> = {
   greek: 'Greek Ionic Columns & Marble Floor',
-  redLivestream: 'Studio Livestream Nền Đỏ',
+  redLivestream: 'S - W O R L D   0 0 1',
 };
 
 const INITIAL_STUDIO_TEXT: StudioOverlayText = {
@@ -907,20 +907,37 @@ export default function App() {
           </div>
         )}
 
-        {!allUiHidden && titleVisible && (
-          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-14rem)] flex-col rounded-2xl border border-slate-900/8 bg-white/70 px-3.5 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-950/70 sm:left-6 sm:top-5 sm:max-w-[55%] sm:px-4 sm:py-2.5">
-            {studioText.eyebrow && (
-              <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.24em] text-amber-700 dark:text-amber-400">
-                {studioText.eyebrow}
-              </span>
-            )}
-            {studioText.heading && (
-              <h1 className="mt-0.5 truncate font-serif text-base font-medium tracking-wide text-slate-900 dark:text-slate-100 sm:text-xl">
-                {studioText.heading}
-              </h1>
-            )}
-          </div>
-        )}
+        {!allUiHidden && titleVisible && (studioText.eyebrow || studioText.heading) && (() => {
+          const lightInk = studioState.level === 'dark';
+          return (
+            <div
+              className="pointer-events-none absolute inset-x-0 top-[11%] z-10 flex select-none flex-col items-center justify-center px-6 text-center sm:top-[13%] sm:px-12"
+            >
+              {studioText.eyebrow && (
+                <span
+                  className={`max-w-[min(92vw,42rem)] font-mono text-[10px] font-medium uppercase tracking-[0.42em] sm:text-xs ${
+                    lightInk
+                      ? 'text-[#fff4e8]/85 drop-shadow-[0_1px_10px_rgba(0,0,0,0.65)]'
+                      : 'text-slate-900/75 drop-shadow-[0_1px_8px_rgba(255,255,255,0.85)]'
+                  }`}
+                >
+                  {studioText.eyebrow}
+                </span>
+              )}
+              {studioText.heading && (
+                <h1
+                  className={`mt-1.5 max-w-[min(94vw,62rem)] whitespace-nowrap font-serif text-3xl font-medium leading-none tracking-[0.14em] sm:mt-2 sm:text-6xl lg:text-7xl ${
+                    lightInk
+                      ? 'text-[#fff8f0] drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)]'
+                      : 'text-[#260609]/90 drop-shadow-[0_1px_12px_rgba(255,255,255,0.45)]'
+                  }`}
+                >
+                  {studioText.heading}
+                </h1>
+              )}
+            </div>
+          );
+        })()}
 
         {!allUiHidden ? (
           <div className="absolute right-3 top-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1.5 sm:right-5 sm:top-4 sm:gap-2">

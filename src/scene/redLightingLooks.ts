@@ -44,6 +44,7 @@ export const RED_LOOK_FIXTURE_IDS: readonly RedLookFixtureId[] = [
   'rimR',
   'corner',
   'woodAccent',
+  'leftBeam',
 ];
 
 export const RED_FIXTURE_GAIN_MIN = 0;
@@ -77,6 +78,7 @@ export function createDefaultRedFixtureGains(): Record<RedLookFixtureId, number>
     rimR: 1,
     corner: 1,
     woodAccent: 1,
+    leftBeam: 1,
   };
 }
 
@@ -143,6 +145,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 2.1, color: '#ffd080' },
       corner: { intensity: 1.9, color: '#ffcf9f' },
       woodAccent: { intensity: 2.35, color: '#ffc58f' },
+      leftBeam: { intensity: 2.2, color: '#ff3344' },
     },
     backdrop: {
       color: '#d20a16',
@@ -175,6 +178,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 2.35, color: '#ffd27a' },
       corner: { intensity: 0.6, color: '#2f55ff' },
       woodAccent: { intensity: 0.75, color: '#2d46d6' },
+      leftBeam: { intensity: 2.6, color: '#3b5dff' },
     },
     backdrop: {
       color: '#3b5dff',
@@ -207,6 +211,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 5.0, color: '#ffd582' },
       corner: { intensity: 0.65, color: '#ff8a45' },
       woodAccent: { intensity: 1.05, color: '#ff9d55' },
+      leftBeam: { intensity: 2.4, color: '#e01b7a' },
     },
     backdrop: {
       color: '#e01b7a',
@@ -239,6 +244,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 3.1, color: '#b252ff' },
       corner: { intensity: 1.15, color: '#7a2cff' },
       woodAccent: { intensity: 1.55, color: '#a437ff' },
+      leftBeam: { intensity: 2.5, color: '#c026ff' },
     },
     backdrop: {
       color: '#c026ff',
@@ -271,6 +277,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 3.3, color: '#ffd27a' },
       corner: { intensity: 2.95, color: '#ffd2a0' },
       woodAccent: { intensity: 3.5, color: '#ffc18a' },
+      leftBeam: { intensity: 2.8, color: '#ff192b' },
     },
     backdrop: {
       color: '#ff192b',

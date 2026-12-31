@@ -82,7 +82,8 @@ type RedFixtureToggleKey =
   | 'redCenterSpotOn'
   | 'rimLightOn'
   | 'leftCornerLightOn'
-  | 'columnLightsOn';
+  | 'columnLightsOn'
+  | 'backdropLightOn';
 
 interface RedFixtureRowConfig {
   id: RedFixtureId;
@@ -101,6 +102,7 @@ const RED_FIXTURE_ROWS: RedFixtureRowConfig[] = [
   { id: 'rimR', label: 'Viền phải', subtitle: 'Amber Rim R', toggleKey: 'rimLightOn', icon: Lamp },
   { id: 'corner', label: 'Quét sàn trái', subtitle: 'Bàn & cánh hoa', toggleKey: 'leftCornerLightOn', icon: LayoutGrid },
   { id: 'woodAccent', label: 'Quét bục gỗ', subtitle: 'Wood Wash', toggleKey: 'columnLightsOn', icon: Layers },
+  { id: 'leftBeam', label: 'Chéo góc trái', subtitle: 'Sau tường · theo nón', toggleKey: 'backdropLightOn', icon: Lamp },
 ];
 
 const RED_CONE_GELS = [

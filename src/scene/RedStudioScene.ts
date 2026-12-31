@@ -462,57 +462,6 @@ export function buildRedLivestreamStudioScene(options: {
   wall.receiveShadow = true;
   stage.add(wall);
 
-  // S-WORLD 001 Wall Graphic (matte dark crimson lettering + thin top accent rule)
-  {
-    const signCanvas = document.createElement('canvas');
-    signCanvas.width = 2048;
-    signCanvas.height = 512;
-    const sg = signCanvas.getContext('2d')!;
-    sg.clearRect(0, 0, signCanvas.width, signCanvas.height);
-
-    // Thin dark top horizontal rule (matching reference framing above S-WORLD 001)
-    sg.fillStyle = 'rgba(28, 3, 5, 0.72)';
-    sg.fillRect(140, 118, signCanvas.width - 280, 10);
-
-    // Subtle soft highlight edge directly under bar for physical depth
-    sg.fillStyle = 'rgba(255, 190, 160, 0.08)';
-    sg.fillRect(140, 128, signCanvas.width - 280, 3);
-
-    // Crisp classic serif typography: "S-WORLD  001"
-    sg.font = '600 198px "Georgia", "Times New Roman", serif';
-    sg.textAlign = 'center';
-    sg.textBaseline = 'middle';
-
-    // Subtle recessed drop shadow so lettering reads sharply under Backdrop Cone Spot
-    sg.fillStyle = 'rgba(18, 1, 2, 0.55)';
-    sg.fillText('S - W O R L D   0 0 1', signCanvas.width / 2 + 4, 304);
-
-    sg.fillStyle = '#1b0204';
-    sg.fillText('S - W O R L D   0 0 1', signCanvas.width / 2, 298);
-
-    const signTex = new THREE.CanvasTexture(signCanvas);
-    signTex.colorSpace = THREE.SRGBColorSpace;
-    signTex.anisotropy = maxAniso;
-
-    const signWidth = 2.68;
-    const signHeight = signWidth * (signCanvas.height / signCanvas.width);
-    const signMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(signWidth, signHeight),
-      new THREE.MeshStandardMaterial({
-        map: signTex,
-        transparent: true,
-        roughness: 0.92,
-        metalness: 0.0,
-        envMapIntensity: 0,
-        depthWrite: false,
-      })
-    );
-    // Centered cleanly above the high wooden railing on the back wall
-    signMesh.position.set(0.08, 2.38, RED_STUDIO_WALL_Z + 0.012);
-    signMesh.receiveShadow = true;
-    stage.add(signMesh);
-  }
-
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(18, 12),
     new THREE.MeshStandardMaterial({

@@ -563,6 +563,21 @@ export class RedLightingManager {
       phase: 2.8,
     });
 
+    // Group 4b: Greek-style left-corner diagonal spot behind the red wall,
+    // following the same cone controls (color, power, angle, penumbra, distance).
+    this.createFixture({
+      id: 'leftBeam',
+      audioId: 'corner',
+      pos: [-2.15, 4.55, RED_STUDIO_WALL_Z - 0.72],
+      target: [0.55, 1.05, 0.35],
+      color: initialLook.backdrop.color,
+      intensity: initialLook.fixtures.leftBeam.intensity,
+      angle: Math.PI / 6,
+      penumbra: 0.5,
+      isSoftbox: false,
+      phase: 1.15,
+    });
+
     // Group 3: Overhead Tight Backdrop Cone Spot (Barn Doors aimed directly down at S-WORLD 001)
     const housingMat = new THREE.MeshStandardMaterial({
       color: 0x14171b,
@@ -924,6 +939,7 @@ export class RedLightingManager {
       rimR: state.rimLightOn,
       corner: state.leftCornerLightOn,
       woodAccent: state.columnLightsOn,
+      leftBeam: state.backdropLightOn && bdPowerLumens > 1,
     };
     const washTintByFixture: Partial<Record<RedLookFixtureId, number>> = {
       warmSpot: vibe.warmSpot,
@@ -950,6 +966,21 @@ export class RedLightingManager {
       if (tintHex !== undefined && state.vibe !== 'neutral') {
         this.tintColor.setHex(tintHex);
         f.targetColor.lerp(this.tintColor, 0.22);
+      }
+    }
+
+    // Left-corner diagonal beam mirrors the backdrop cone settings (color/power/angle/penumbra)
+    const leftBeam = this.fixtures.find((f) => f.id === 'leftBeam');
+    if (leftBeam) {
+      const beamGain = THREE.MathUtils.clamp(gains?.leftBeam ?? 1, 0, 2);
+      leftBeam.targetIntensity = enabled.leftBeam ? this.targetBackdropPower * 0.95 * beamGain : 0;
+      leftBeam.baseAngle = this.targetBackdropAngle;
+      leftBeam.basePenumbra = this.targetBackdropPenumbra;
+      const beamTint = tints?.leftBeam;
+      if (beamTint && /^#[0-9a-f]{6}$/i.test(beamTint)) {
+        leftBeam.targetColor.set(beamTint);
+      } else {
+        leftBeam.targetColor.set(bdColor);
       }
     }
   }
@@ -1974,8 +2005,10 @@ export class RedLightingManager {
 
       const isRim = f.id === 'rimL' || f.id === 'rimR';
       const isCenterSpot = f.id === 'centerSpot';
-      const beamBase =
-        this.showBeams || (isDynamicMode && isLit) || focusedLook || ((isRim || isCenterSpot) && this.level === 'dark')
+      const isLeftBeam = f.id === 'leftBeam';
+      const beamBase = isLeftBeam && (this.showBeams || focusedLook || this.level === 'dark')
+        ? 0.105
+        : this.showBeams || (isDynamicMode && isLit) || focusedLook || ((isRim || isCenterSpot) && this.level === 'dark')
           ? focusedLook
             ? isCenterSpot
               ? 0.105

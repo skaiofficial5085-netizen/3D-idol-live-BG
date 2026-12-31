@@ -148,6 +148,19 @@ export const RED_LOOK_IDS: readonly RedLookId[] = [
   'fullStageReveal',
 ];
 
+export type RedFixtureId =
+  | 'warmSpot'
+  | 'fill'
+  | 'top'
+  | 'centerSpot'
+  | 'rimL'
+  | 'rimR'
+  | 'corner'
+  | 'woodAccent';
+
+export type RedFixtureGainMap = Record<RedFixtureId, number>;
+export type RedFixtureTintMap = Partial<Record<RedFixtureId, string>>;
+
 export interface LuxuryStudioState {
   activeScene: StudioSceneId;
   redPetalsOn: boolean;
@@ -157,6 +170,27 @@ export interface LuxuryStudioState {
   redLook: RedLookId;
   /** Red Studio only: hide physical fixture models while keeping lights, beams and glow. */
   redHideFixtures: boolean;
+  /** Red Studio only: overhead center-dancer spot, only active when overall level is `dark`. */
+  redCenterSpotOn: boolean;
+  /** Red Studio only: keep the cone on the active look instead of manual backdrop controls. */
+  redConeManual: boolean;
+  /** Red Studio only: auto-dim ambient/hemi when the overhead cone gets bright. */
+  redAutoContrast: boolean;
+  /** Red Studio only: cinematic vignette + film grain overlay. */
+  redCinematicFx: boolean;
+  /** Red Studio only: crimson film colour grade applied to the whole render. */
+  redColorGrade: boolean;
+  /** Red Studio only: strength multiplier for the crimson colour grade. */
+  redColorGradeStrength: number;
+  /** Red Studio only: manual trims on top of the selected look. */
+  redKeyTrim: number;
+  redAmbientTrim: number;
+  redFogTrim: number;
+  redExposureTrim: number;
+  /** Red Studio only: per-fixture gain multipliers (0..2, 1 = look preset). */
+  redFixtureGains: RedFixtureGainMap;
+  /** Red Studio only: per-fixture color overrides (empty = follow look color). */
+  redFixtureTints: RedFixtureTintMap;
   ambientLightOn: boolean;
   keyLightOn: boolean;
   leftCornerLightOn: boolean;

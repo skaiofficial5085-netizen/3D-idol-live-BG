@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioAnalysisFrame, AudioLightId, AudioSyncProfile, LuxuryStudioState } from '../types';
 import { AudioAnalyzer } from '../audio/AudioAnalyzer';
 import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
@@ -15,6 +16,77 @@ import {
   RedStudioSceneComponents,
 } from '../scene/RedStudioScene';
 import { RedLightingManager } from '../scene/RedLightingManager';
+
+/**
+ * Crimson film colour grade for Red Studio S-WORLD 001.
+ * Runs after tone-mapping/output so it works on display sRGB values: mild S-curve
+ * contrast, rich red/magenta saturation, warm crimson shadows and cream highlights.
+ */
+const RED_COLOR_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uStrength: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uStrength;
+    varying vec2 vUv;
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 src = clamp(texel.rgb, 0.0, 1.0);
+      vec3 c = src;
+
+      // Filmic S-curve: deeper blacks and punchier highlights without clipping.
+      vec3 sCurve = c * c * (3.0 - 2.0 * c);
+      c = mix(c, sCurve, 0.55);
+
+      // Push saturation so crimson walls, magenta petals and red wood pop.
+      float luma = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(luma), c, 1.36);
+
+      // Selective red/magenta richness: strengthen warm dominant colours while
+      // keeping magenta petals vivid (high red + high blue, low green).
+      float redDom = clamp((c.r - max(c.g, c.b)) * 2.1, 0.0, 1.0);
+      float magentaDom = clamp((min(c.r, c.b) - c.g) * 2.2, 0.0, 1.0);
+      c.r = c.r * (1.0 + 0.12 * redDom);
+      c.g = c.g * (1.0 - 0.08 * redDom);
+      c.b = c.b * (1.0 + 0.04 * redDom);
+
+      // Crimson split-tone: warm mid-tones toward electric red/orange, keep
+      // magenta petals purple and protect bright skin/whites as warm cream.
+      float tonedLuma = dot(c, vec3(0.299, 0.587, 0.114));
+      float highMask = smoothstep(0.76, 1.0, tonedLuma);
+      vec3 crimsonMid = vec3(
+        c.r * 1.04 + 0.010,
+        c.g * 0.80 + 0.003,
+        c.b * mix(0.70, 1.06, magentaDom)
+      );
+      vec3 creamHigh = vec3(c.r * 1.03 + 0.005, c.g * 0.98 + 0.002, c.b * 0.93);
+      c = mix(crimsonMid, creamHigh, highMask * 0.56);
+
+      // Deep burgundy shadows with a hint of red, never flat grey.
+      float shadowMask = (1.0 - smoothstep(0.0, 0.34, tonedLuma)) * (1.0 - magentaDom * 0.4);
+      c += vec3(0.032, 0.002, 0.004) * shadowMask;
+      c.r += 0.010 * highMask;
+      c.b -= 0.010 * highMask;
+
+      // Crush the lowest values slightly and deepen mids so blacks read glossy.
+      c = max(c - 0.014, 0.0);
+      c = pow(clamp(c, 0.0, 1.0), vec3(1.07));
+
+      vec3 graded = mix(src, c, clamp(uStrength, 0.0, 1.6));
+      gl_FragColor = vec4(graded, texel.a);
+    }
+  `,
+};
 
 interface StudioLightingController {
   applyState: (state: LuxuryStudioState) => void;
@@ -43,6 +115,12 @@ interface StudioCanvasProps {
   onAudioAnalysis: (analysis: AudioAnalysisFrame) => void;
   peakDropTriggerId?: number;
   onPeakDropComplete?: () => void;
+}
+
+function currentRedGradeStrength(state: LuxuryStudioState): number {
+  if (!state.redColorGrade) return 0;
+  const value = state.redColorGradeStrength;
+  return Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1.6) : 1;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -195,6 +273,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     let renderPass: RenderPass | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let outputPass: OutputPass | null = null;
+    let redColorGradePass: ShaderPass | null = null;
 
     if (!isSoftwareGl) {
       composer = new EffectComposer(renderer);
@@ -207,15 +286,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           Math.max(2, Math.round(initialWidth * 0.5)),
           Math.max(2, Math.round(initialHeight * 0.5))
         ),
-        0.045,
-        0.35,
-        2.25
+        isRedStudio ? 0.055 : 0.045,
+        isRedStudio ? 0.42 : 0.35,
+        isRedStudio ? 2.05 : 2.25
       );
       outputPass = new OutputPass();
 
       composer.addPass(renderPass);
       composer.addPass(bloomPass);
       composer.addPass(outputPass);
+      if (isRedStudio) {
+        redColorGradePass = new ShaderPass(RED_COLOR_GRADE_SHADER);
+        redColorGradePass.uniforms.uStrength.value = currentRedGradeStrength(stateRef.current);
+        composer.addPass(redColorGradePass);
+      }
     }
 
     let frameId = 0;
@@ -376,7 +460,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         isAudioListening;
 
       if (composer && bloomPass) {
-        bloomPass.strength = 0.045 + lightingManager.getBloomPulse() * 0.085;
+        bloomPass.strength = isRedStudio
+          ? 0.055 + lightingManager.getBloomPulse() * 0.105
+          : 0.045 + lightingManager.getBloomPulse() * 0.085;
+        if (redColorGradePass) {
+          redColorGradePass.uniforms.uStrength.value = currentRedGradeStrength(currentState);
+        }
         composer.render();
       } else {
         renderer.render(scene, camera);
@@ -463,6 +552,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       renderPass?.dispose();
       bloomPass?.dispose();
       outputPass?.dispose();
+      redColorGradePass?.dispose();
       composer?.dispose();
       envRenderTarget.dispose();
       scene.environment = null;

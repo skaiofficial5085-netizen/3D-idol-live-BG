@@ -145,7 +145,7 @@ export function buildRedLivestreamStudioScene(options: {
   };
 
   // Non-metal wood keeps envMapIntensity = 0 so Dark mode stays deeply cinematic
-  const woods = ['#a86d36', '#b0753c', '#9d6231', '#b47c44'].map(
+  const woods = ['#7d321b', '#883920', '#722a16', '#914025'].map(
     (b) =>
       new THREE.MeshStandardMaterial({
         map: woodTexture(b),
@@ -585,7 +585,7 @@ export function buildRedLivestreamStudioScene(options: {
     const im = new THREE.InstancedMesh(geo, mat, spots.length);
     const o = new THREE.Object3D();
     const col = new THREE.Color();
-    const tones = ['#e03c9c', '#f25bb4', '#c92a93', '#f884c4', '#b92a86'];
+    const tones = ['#c92ad6', '#df3bea', '#a81fc8', '#e858f2', '#8f1bb8'];
     spots.forEach(([u, y, w], i) => {
       o.position.set(u, y + rnd() * 0.004, -w);
       o.rotation.set((rnd() - 0.5) * 0.25, rnd() * 7, (rnd() - 0.5) * 0.25);

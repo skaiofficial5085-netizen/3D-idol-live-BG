@@ -30,21 +30,16 @@ import {
 } from 'lucide-react';
 import { AudioAnalyzer } from '../audio/AudioAnalyzer';
 import { AudioControls } from './AudioControls';
+import { RedLightingDashboard } from './RedLightingDashboard';
 import {
   AccentPalette,
   AudioAnalysisFrame,
   LightLevel,
   LightingVibe,
   LuxuryStudioState,
-  RedLookId,
   StudioOverlayText,
   StudioSceneId,
 } from '../types';
-import {
-  getRedLookPreset,
-  isRedLookPresetId,
-  RED_LOOK_OPTIONS,
-} from '../scene/redLightingLooks';
 
 interface LightingConsoleProps {
   visible: boolean;
@@ -344,26 +339,6 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
     onChange((prev) => ({ ...prev, ...changes, autoCycleOn: false }));
   };
 
-  const applyRedLook = (lookId: RedLookId) => {
-    onChange((prev) => {
-      if (!isRedLookPresetId(lookId)) {
-        return { ...prev, redLook: 'auto', autoCycleOn: false };
-      }
-      const look = getRedLookPreset(lookId);
-      return {
-        ...prev,
-        redLook: lookId,
-        autoCycleOn: false,
-        // Pre-fill the backdrop controls from the look so they stay fully manual after.
-        backdropColor: look.backdrop.color,
-        backdropPowerLumens: look.backdrop.powerLumens,
-        backdropBeamAngle: (look.backdrop.angleDeg * Math.PI) / 180,
-        backdropPenumbra: look.backdrop.penumbra,
-        backdropDistance: look.backdrop.distance,
-      };
-    });
-  };
-
   const backdropAngleDegrees = Number(
     ((state.backdropBeamAngle * 180) / Math.PI).toFixed(1)
   );
@@ -551,111 +526,9 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
           </section>
         )}
 
-        {/* Red Livestream Lighting Looks (S-WORLD 001 only) */}
+        {/* Red Livestream Lighting Dashboard (S-WORLD 001 only) */}
         {state.activeScene === 'redLivestream' && (
-          <section aria-label="Hệ thống đèn S-WORLD 001" className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Hệ Thống Đèn S-WORLD 001
-              </h3>
-              <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Thủ công'}
-              </span>
-            </div>
-
-            <div className="space-y-2.5 rounded-2xl border border-rose-900/10 bg-white/75 p-2.5 shadow-sm backdrop-blur-md dark:border-rose-400/15 dark:bg-slate-800/65">
-              <div className="grid grid-cols-2 gap-1.5">
-                {RED_LOOK_OPTIONS.map((look) => {
-                  const active = state.redLook === look.id;
-                  return (
-                    <button
-                      key={look.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => applyRedLook(look.id)}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
-                        active
-                          ? 'border-rose-500/60 bg-rose-600 text-white shadow-sm dark:border-rose-400/50 dark:bg-rose-600'
-                          : 'border-slate-900/8 bg-slate-100/75 text-slate-700 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
-                      }`}
-                    >
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-black/10 dark:ring-white/15"
-                        style={{
-                          background: `linear-gradient(135deg, ${look.swatch[0]}, ${look.swatch[1]})`,
-                        }}
-                      >
-                        {look.id === 'auto' ? (
-                          <Sparkles className="h-3.5 w-3.5 text-white drop-shadow" />
-                        ) : null}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-xs font-bold leading-tight">
-                          {look.label}
-                        </span>
-                        <span
-                          className={`block truncate text-[10px] ${
-                            active
-                              ? 'text-rose-100'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {look.subtitle}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                aria-pressed={state.redHideFixtures}
-                onClick={() =>
-                  onChange((prev) => ({
-                    ...prev,
-                    redHideFixtures: !prev.redHideFixtures,
-                  }))
-                }
-                className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-all active:scale-[0.99] ${
-                  state.redHideFixtures
-                    ? 'border-amber-500/50 bg-amber-50/90 dark:border-amber-400/40 dark:bg-amber-500/15'
-                    : 'border-slate-900/8 bg-slate-100/70 dark:border-white/10 dark:bg-slate-900/55'
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                      state.redHideFixtures
-                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                        : 'bg-slate-200/70 text-slate-500 dark:bg-slate-700/70 dark:text-slate-400'
-                    }`}
-                  >
-                    <EyeOff className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Đèn tàn hình
-                    </span>
-                    <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                      {state.redHideFixtures
-                        ? 'Ẩn model đèn — giữ ánh sáng, tia & glow'
-                        : 'Hiện model đèn để căn chỉnh'}
-                    </span>
-                  </span>
-                </span>
-                <span
-                  className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-bold ${
-                    state.redHideFixtures
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {state.redHideFixtures ? 'BẬT' : 'TẮT'}
-                </span>
-              </button>
-            </div>
-          </section>
+          <RedLightingDashboard state={state} onChange={onChange} />
         )}
 
         {/* 2. Atmosphere & Intensity Tiles */}
@@ -890,7 +763,8 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
           </div>
         </section>
 
-        {/* 3. Backdrop Spot Tile */}
+        {/* 3. Backdrop Spot Tile (Greek only — Red Studio has its own cone controls in the dashboard) */}
+        {state.activeScene !== 'redLivestream' && (
         <section aria-label="Điều chỉnh đèn hắt phông" className="space-y-2.5">
           <h3 className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Đèn Hắt Phông
@@ -978,6 +852,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             </div>
           </div>
         </section>
+        )}
 
         {/* 4. Camera Zoom & Title Overlay Tiles */}
         <section aria-label="Camera và chữ trên khung hình" className="space-y-2.5">

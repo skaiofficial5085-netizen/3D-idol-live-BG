@@ -11,10 +11,21 @@ import {
   LightingVibe,
   LuxuryStudioState,
   RED_LOOK_IDS,
+  RedFixtureTintMap,
   RedLookId,
   StudioOverlayText,
   StudioSceneId,
 } from './types';
+import {
+  createDefaultRedFixtureGains,
+  createDefaultRedFixtureTints,
+  RED_COLOR_GRADE_MAX,
+  RED_COLOR_GRADE_MIN,
+  RED_FIXTURE_GAIN_MAX,
+  RED_FIXTURE_GAIN_MIN,
+  RED_LOOK_FIXTURE_IDS,
+  RED_TRIM_LIMITS,
+} from './scene/redLightingLooks';
 
 const STUDIO_STATE_STORAGE_KEY = 'greek-studio-lighting-state-v1';
 const STUDIO_TEXT_STORAGE_KEY = 'greek-studio-overlay-text-v1';
@@ -30,6 +41,18 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   redDummyOn: false,
   redLook: 'auto',
   redHideFixtures: true,
+  redCenterSpotOn: true,
+  redConeManual: false,
+  redAutoContrast: true,
+  redCinematicFx: true,
+  redColorGrade: true,
+  redColorGradeStrength: 1,
+  redKeyTrim: 1,
+  redAmbientTrim: 1,
+  redFogTrim: 1,
+  redExposureTrim: 1,
+  redFixtureGains: createDefaultRedFixtureGains(),
+  redFixtureTints: createDefaultRedFixtureTints(),
   ambientLightOn: true,
   keyLightOn: true,
   leftCornerLightOn: true,
@@ -215,6 +238,51 @@ function loadPersistedStudioState(): LuxuryStudioState {
     return readChoice(key, savedState[key], isValid, fallback);
   };
 
+  const readOptionalNumber = (key: string, fallback: number, min: number, max: number) => {
+    if (!(key in savedState) || savedState[key] === undefined) return fallback;
+    return readNumber(key, fallback, min, max);
+  };
+
+  const redFixtureGains = createDefaultRedFixtureGains();
+  const savedFixtureGains = isRecord(savedState.redFixtureGains)
+    ? savedState.redFixtureGains
+    : null;
+  if (savedFixtureGains) {
+    for (const id of RED_LOOK_FIXTURE_IDS) {
+      const rawGain = savedFixtureGains[id];
+      if (
+        typeof rawGain === 'number' &&
+        Number.isFinite(rawGain) &&
+        rawGain >= RED_FIXTURE_GAIN_MIN &&
+        rawGain <= RED_FIXTURE_GAIN_MAX
+      ) {
+        redFixtureGains[id] = rawGain;
+      } else if (id in savedFixtureGains && savedFixtureGains[id] !== undefined) {
+        hasInvalidValue = true;
+      }
+    }
+  } else if (savedState.redFixtureGains !== undefined) {
+    hasInvalidValue = true;
+  }
+
+  const redFixtureTints: RedFixtureTintMap = {};
+  const savedFixtureTints = isRecord(savedState.redFixtureTints)
+    ? savedState.redFixtureTints
+    : null;
+  if (savedFixtureTints) {
+    for (const id of RED_LOOK_FIXTURE_IDS) {
+      const rawTint = savedFixtureTints[id];
+      if (rawTint === undefined || rawTint === '') continue;
+      if (typeof rawTint === 'string' && /^#[\da-f]{6}$/i.test(rawTint)) {
+        redFixtureTints[id] = rawTint;
+      } else {
+        hasInvalidValue = true;
+      }
+    }
+  } else if (savedState.redFixtureTints !== undefined) {
+    hasInvalidValue = true;
+  }
+
   const restoredState: LuxuryStudioState = {
     activeScene:
       'activeScene' in savedState && savedState.activeScene !== undefined
@@ -237,6 +305,55 @@ function loadPersistedStudioState(): LuxuryStudioState {
       'redHideFixtures',
       INITIAL_STUDIO_STATE.redHideFixtures
     ),
+    redCenterSpotOn: readOptionalBoolean(
+      'redCenterSpotOn',
+      INITIAL_STUDIO_STATE.redCenterSpotOn
+    ),
+    redConeManual: readOptionalBoolean('redConeManual', INITIAL_STUDIO_STATE.redConeManual),
+    redAutoContrast: readOptionalBoolean(
+      'redAutoContrast',
+      INITIAL_STUDIO_STATE.redAutoContrast
+    ),
+    redCinematicFx: readOptionalBoolean(
+      'redCinematicFx',
+      INITIAL_STUDIO_STATE.redCinematicFx
+    ),
+    redColorGrade: readOptionalBoolean(
+      'redColorGrade',
+      INITIAL_STUDIO_STATE.redColorGrade
+    ),
+    redColorGradeStrength: readOptionalNumber(
+      'redColorGradeStrength',
+      INITIAL_STUDIO_STATE.redColorGradeStrength,
+      RED_COLOR_GRADE_MIN,
+      RED_COLOR_GRADE_MAX
+    ),
+    redKeyTrim: readOptionalNumber(
+      'redKeyTrim',
+      INITIAL_STUDIO_STATE.redKeyTrim,
+      RED_TRIM_LIMITS.key.min,
+      RED_TRIM_LIMITS.key.max
+    ),
+    redAmbientTrim: readOptionalNumber(
+      'redAmbientTrim',
+      INITIAL_STUDIO_STATE.redAmbientTrim,
+      RED_TRIM_LIMITS.ambient.min,
+      RED_TRIM_LIMITS.ambient.max
+    ),
+    redFogTrim: readOptionalNumber(
+      'redFogTrim',
+      INITIAL_STUDIO_STATE.redFogTrim,
+      RED_TRIM_LIMITS.fog.min,
+      RED_TRIM_LIMITS.fog.max
+    ),
+    redExposureTrim: readOptionalNumber(
+      'redExposureTrim',
+      INITIAL_STUDIO_STATE.redExposureTrim,
+      RED_TRIM_LIMITS.exposure.min,
+      RED_TRIM_LIMITS.exposure.max
+    ),
+    redFixtureGains,
+    redFixtureTints,
     ambientLightOn: readBoolean('ambientLightOn', INITIAL_STUDIO_STATE.ambientLightOn),
     keyLightOn: readBoolean('keyLightOn', INITIAL_STUDIO_STATE.keyLightOn),
     leftCornerLightOn: readBoolean(
@@ -782,6 +899,13 @@ export default function App() {
             onPeakDropComplete={handlePeakDropComplete}
           />
         </div>
+
+        {studioState.activeScene === 'redLivestream' && studioState.redCinematicFx && (
+          <div className="red-cinematic-fx" aria-hidden="true">
+            <div className="red-cinematic-vignette" />
+            <div className="red-cinematic-grain" />
+          </div>
+        )}
 
         {!allUiHidden && titleVisible && (
           <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-14rem)] flex-col rounded-2xl border border-slate-900/8 bg-white/70 px-3.5 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-950/70 sm:left-6 sm:top-5 sm:max-w-[55%] sm:px-4 sm:py-2.5">

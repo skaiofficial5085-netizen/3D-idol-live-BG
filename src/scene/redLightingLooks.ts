@@ -1,15 +1,7 @@
-import { RedLookId } from '../types';
+import type { LightLevel, RedFixtureId, RedLookId } from '../types';
 
 export type RedLookPresetId = Exclude<RedLookId, 'auto'>;
-
-export type RedLookFixtureId =
-  | 'warmSpot'
-  | 'fill'
-  | 'top'
-  | 'rimL'
-  | 'rimR'
-  | 'corner'
-  | 'woodAccent';
+export type RedLookFixtureId = RedFixtureId;
 
 export interface RedLookFixturePreset {
   intensity: number;
@@ -47,175 +39,248 @@ export const RED_LOOK_FIXTURE_IDS: readonly RedLookFixtureId[] = [
   'warmSpot',
   'fill',
   'top',
+  'centerSpot',
   'rimL',
   'rimR',
   'corner',
   'woodAccent',
 ];
 
+export const RED_FIXTURE_GAIN_MIN = 0;
+export const RED_FIXTURE_GAIN_MAX = 2;
+export const RED_COLOR_GRADE_MIN = 0;
+export const RED_COLOR_GRADE_MAX = 1.6;
+
+export const RED_TRIM_LIMITS = {
+  key: { min: 0.2, max: 1.8, step: 0.05 },
+  ambient: { min: 0.2, max: 1.8, step: 0.05 },
+  fog: { min: 0.4, max: 2.2, step: 0.05 },
+  exposure: { min: 0.75, max: 1.35, step: 0.01 },
+} as const;
+
+export const RED_LEVEL_BACKDROP_SCALE: Record<LightLevel, number> = {
+  dark: 0.78,
+  medium: 0.9,
+  bright: 1,
+};
+
+/** Maximum relative ambient/hemi/environment reduction when the cone is at full drive. */
+export const RED_AUTO_CONTRAST_MAX_DIM = 0.58;
+
+export function createDefaultRedFixtureGains(): Record<RedLookFixtureId, number> {
+  return {
+    warmSpot: 1,
+    fill: 1,
+    top: 1,
+    centerSpot: 1,
+    rimL: 1,
+    rimR: 1,
+    corner: 1,
+    woodAccent: 1,
+  };
+}
+
+export function createDefaultRedFixtureTints(): Partial<Record<RedLookFixtureId, string>> {
+  return {};
+}
+
 /**
- * Red Studio S-WORLD 001 looks, reconstructed from the two reference videos:
- *  - highKeyCrimson   : bright crimson wall, clean neutral key, full group lit
- *  - blackoutBlueCone : near-black stage, tight blue/violet overhead cone + amber hair rim
- *  - amberRimDark     : dark stage, strong golden rim on hair/shoulders, dim magenta halo
- *  - magentaBacklight : violet/magenta top-backlight, semi silhouette subject
- *  - fullStageReveal  : vivid crimson stage reveal, warm wood/floor gate
+ * Normalises the overhead cone's physical SpotLight intensity into a 0..1
+ * "contrast drive". The curve stays gentle at low cone levels and ramps up
+ * quickly once the cone becomes the dominant source on stage.
+ */
+export function computeRedAutoContrastConeDrive(coneIntensity: number): number {
+  if (!(coneIntensity > 0.01)) return 0;
+  const normalized = Math.pow(Math.min(coneIntensity, 36) / 36, 0.75);
+  return Math.max(0, Math.min(1, (normalized - 0.08) / 0.92));
+}
+
+export function mapRedBackdropDistance(stateDist: number): number {
+  // Overhead ceiling distance from the back wall (0.55..2.05m keeps tight cone on S-WORLD 001)
+  const clamped = Math.max(1.5, Math.min(6, stateDist));
+  return 0.55 + ((clamped - 1.5) / 4.5) * 1.5;
+}
+
+/** Estimated static cone SpotLight intensity, mirrors the RedLightingManager formula. */
+export function computeRedConeSpotIntensity(
+  powerLumens: number,
+  stateDistance: number,
+  backdropScale: number,
+  enabled: boolean
+): number {
+  if (!enabled || powerLumens <= 1) return 0;
+  const normalizedPower = Math.max(0, Math.min(12, powerLumens / 100));
+  const targetPower = Math.max(0.8, normalizedPower * 1.45) * backdropScale;
+  const dist = mapRedBackdropDistance(stateDistance);
+  const dFactor = Math.min(3.2, 2.4 / Math.max(0.32, dist * dist));
+  return targetPower * dFactor * 2.8;
+}
+
+/**
+ * Red Studio S-WORLD 001 looks, reconstructed from the reference videos with a
+ * more cinematic contrast curve: deeper blacks, tighter specular rims, richer
+ * volumetric haze and cleaner colour separation between subject and backdrop.
  */
 export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
   highKeyCrimson: {
     id: 'highKeyCrimson',
     label: 'Crimson Sáng',
     subtitle: 'High-key đỏ',
-    swatch: ['#ff3344', '#6d0409'],
-    background: '#6a040c',
-    fogDensity: 0.022,
-    exposure: 1.06,
-    envIntensity: 0.28,
-    ambient: { intensity: 0.72, color: '#fff4ef' },
-    hemi: { intensity: 1.45, sky: '#fff7f2', ground: '#5c0f14' },
-    key: { intensity: 2.05, color: '#f7f9fc' },
+    swatch: ['#ff3344', '#7d050d'],
+    background: '#87060f',
+    fogDensity: 0.028,
+    exposure: 0.94,
+    envIntensity: 0.2,
+    ambient: { intensity: 0.5, color: '#fff4ef' },
+    hemi: { intensity: 1.12, sky: '#fff7f2', ground: '#4d0b10' },
+    key: { intensity: 1.85, color: '#f7f9fc' },
     fixtures: {
-      warmSpot: { intensity: 1.6, color: '#ffc27a' },
-      fill: { intensity: 1.35, color: '#eef2fb' },
-      top: { intensity: 2.1, color: '#fffaf5' },
-      rimL: { intensity: 1.55, color: '#ffc47a' },
-      rimR: { intensity: 1.6, color: '#ffd08a' },
-      corner: { intensity: 2.35, color: '#ffd9b0' },
-      woodAccent: { intensity: 2.9, color: '#ffc999' },
+      warmSpot: { intensity: 1.35, color: '#ffb56b' },
+      fill: { intensity: 0.95, color: '#e9eefb' },
+      top: { intensity: 1.72, color: '#fff8f2' },
+      centerSpot: { intensity: 6.6, color: '#fff3e4' },
+      rimL: { intensity: 2.0, color: '#ffb257' },
+      rimR: { intensity: 2.1, color: '#ffd080' },
+      corner: { intensity: 1.9, color: '#ffcf9f' },
+      woodAccent: { intensity: 2.35, color: '#ffc58f' },
     },
     backdrop: {
       color: '#d20a16',
-      powerLumens: 155,
-      angleDeg: 42,
-      penumbra: 0.72,
-      distance: 3.2,
+      powerLumens: 170,
+      angleDeg: 40,
+      penumbra: 0.68,
+      distance: 3.0,
     },
     focused: false,
-    beamOpacity: 0.03,
+    beamOpacity: 0.032,
   },
   blackoutBlueCone: {
     id: 'blackoutBlueCone',
     label: 'Blue Cone',
     subtitle: 'Tối + nón xanh',
     swatch: ['#4466ff', '#050713'],
-    background: '#03040c',
-    fogDensity: 0.034,
-    exposure: 0.88,
-    envIntensity: 0.02,
-    ambient: { intensity: 0.018, color: '#8ea2ff' },
-    hemi: { intensity: 0.03, sky: '#26327a', ground: '#02030a' },
-    key: { intensity: 0.05, color: '#b8c6ff' },
+    background: '#02030a',
+    fogDensity: 0.04,
+    exposure: 0.84,
+    envIntensity: 0.015,
+    ambient: { intensity: 0.014, color: '#8ea2ff' },
+    hemi: { intensity: 0.022, sky: '#1e2a78', ground: '#010208' },
+    key: { intensity: 0.035, color: '#b8c6ff' },
     fixtures: {
-      warmSpot: { intensity: 0.1, color: '#4862ff' },
+      warmSpot: { intensity: 0.08, color: '#3158ff' },
       fill: { intensity: 0, color: '#93a7ff' },
-      top: { intensity: 0.55, color: '#6d7dff' },
-      rimL: { intensity: 1.1, color: '#ffb45a' },
-      rimR: { intensity: 1.25, color: '#ffd08a' },
-      corner: { intensity: 0.45, color: '#3b55ff' },
-      woodAccent: { intensity: 0.5, color: '#3448c8' },
+      top: { intensity: 0.85, color: '#5c78ff' },
+      centerSpot: { intensity: 6.0, color: '#eef3ff' },
+      rimL: { intensity: 2.1, color: '#ffb04a' },
+      rimR: { intensity: 2.35, color: '#ffd27a' },
+      corner: { intensity: 0.6, color: '#2f55ff' },
+      woodAccent: { intensity: 0.75, color: '#2d46d6' },
     },
     backdrop: {
-      color: '#3d5bff',
-      powerLumens: 230,
-      angleDeg: 30,
-      penumbra: 0.45,
-      distance: 2.4,
+      color: '#3b5dff',
+      powerLumens: 285,
+      angleDeg: 27,
+      penumbra: 0.38,
+      distance: 2.1,
     },
     focused: true,
-    beamOpacity: 0.1,
+    beamOpacity: 0.14,
   },
   amberRimDark: {
     id: 'amberRimDark',
     label: 'Amber Rim',
     subtitle: 'Tối + viền vàng',
     swatch: ['#ffbe6b', '#140607'],
-    background: '#070203',
-    fogDensity: 0.034,
-    exposure: 0.9,
-    envIntensity: 0.02,
-    ambient: { intensity: 0.022, color: '#ffd9b0' },
-    hemi: { intensity: 0.04, sky: '#3a1b14', ground: '#0a0302' },
-    key: { intensity: 0.1, color: '#ffd9b5' },
+    background: '#060202',
+    fogDensity: 0.038,
+    exposure: 0.88,
+    envIntensity: 0.015,
+    ambient: { intensity: 0.016, color: '#ffd9b0' },
+    hemi: { intensity: 0.028, sky: '#3a1b14', ground: '#080201' },
+    key: { intensity: 0.06, color: '#ffd0a0' },
     fixtures: {
-      warmSpot: { intensity: 0.35, color: '#ff9d4d' },
-      fill: { intensity: 0.05, color: '#ffb37a' },
-      top: { intensity: 0.12, color: '#ffb066' },
-      rimL: { intensity: 4.1, color: '#ffb24a' },
-      rimR: { intensity: 4.4, color: '#ffd27a' },
-      corner: { intensity: 0.55, color: '#ff9a52' },
-      woodAccent: { intensity: 0.85, color: '#ff9d55' },
+      warmSpot: { intensity: 0.3, color: '#ff8a45' },
+      fill: { intensity: 0.03, color: '#ffb37a' },
+      top: { intensity: 0.18, color: '#ff9c52' },
+      centerSpot: { intensity: 6.4, color: '#ffe9cf' },
+      rimL: { intensity: 4.6, color: '#ffb24a' },
+      rimR: { intensity: 5.0, color: '#ffd582' },
+      corner: { intensity: 0.65, color: '#ff8a45' },
+      woodAccent: { intensity: 1.05, color: '#ff9d55' },
     },
     backdrop: {
-      color: '#d61f7a',
-      powerLumens: 90,
-      angleDeg: 26,
-      penumbra: 0.55,
-      distance: 2.6,
+      color: '#e01b7a',
+      powerLumens: 105,
+      angleDeg: 25,
+      penumbra: 0.5,
+      distance: 2.5,
     },
     focused: true,
-    beamOpacity: 0.06,
+    beamOpacity: 0.082,
   },
   magentaBacklight: {
     id: 'magentaBacklight',
     label: 'Magenta',
     subtitle: 'Ngược tím hồng',
     swatch: ['#e44dff', '#17051f'],
-    background: '#08020c',
-    fogDensity: 0.03,
-    exposure: 0.94,
-    envIntensity: 0.03,
-    ambient: { intensity: 0.04, color: '#e6b8ff' },
-    hemi: { intensity: 0.06, sky: '#3b1050', ground: '#08020c' },
-    key: { intensity: 0.22, color: '#e8d6ff' },
+    background: '#06010a',
+    fogDensity: 0.034,
+    exposure: 0.93,
+    envIntensity: 0.02,
+    ambient: { intensity: 0.028, color: '#e6b8ff' },
+    hemi: { intensity: 0.042, sky: '#44125c', ground: '#06010a' },
+    key: { intensity: 0.18, color: '#f0d8ff' },
     fixtures: {
-      warmSpot: { intensity: 0.25, color: '#c04bff' },
-      fill: { intensity: 0.06, color: '#b06bff' },
-      top: { intensity: 1.35, color: '#d54bff' },
-      rimL: { intensity: 2.3, color: '#ff4fd8' },
-      rimR: { intensity: 2.5, color: '#c15cff' },
-      corner: { intensity: 0.95, color: '#8a2cff' },
-      woodAccent: { intensity: 1.25, color: '#b33cff' },
+      warmSpot: { intensity: 0.2, color: '#b23cff' },
+      fill: { intensity: 0.04, color: '#a45cff' },
+      top: { intensity: 1.6, color: '#cb3cff' },
+      centerSpot: { intensity: 5.4, color: '#f3e4ff' },
+      rimL: { intensity: 2.9, color: '#ff3fd0' },
+      rimR: { intensity: 3.1, color: '#b252ff' },
+      corner: { intensity: 1.15, color: '#7a2cff' },
+      woodAccent: { intensity: 1.55, color: '#a437ff' },
     },
     backdrop: {
       color: '#c026ff',
-      powerLumens: 185,
-      angleDeg: 34,
-      penumbra: 0.52,
-      distance: 2.6,
+      powerLumens: 235,
+      angleDeg: 32,
+      penumbra: 0.48,
+      distance: 2.4,
     },
     focused: true,
-    beamOpacity: 0.075,
+    beamOpacity: 0.105,
   },
   fullStageReveal: {
     id: 'fullStageReveal',
     label: 'Full Reveal',
     subtitle: 'Bung đỏ toàn sân',
     swatch: ['#ff3b45', '#8a0610'],
-    background: '#8a0610',
-    fogDensity: 0.02,
-    exposure: 1.12,
-    envIntensity: 0.32,
-    ambient: { intensity: 0.8, color: '#fff5f0' },
-    hemi: { intensity: 1.6, sky: '#fff8f3', ground: '#6b1015' },
-    key: { intensity: 2.25, color: '#fbfbff' },
+    background: '#900713',
+    fogDensity: 0.023,
+    exposure: 1.13,
+    envIntensity: 0.28,
+    ambient: { intensity: 0.72, color: '#fff5f0' },
+    hemi: { intensity: 1.5, sky: '#fff8f3', ground: '#5a0c12' },
+    key: { intensity: 2.35, color: '#fbfbff' },
     fixtures: {
-      warmSpot: { intensity: 2.4, color: '#ffcf8e' },
-      fill: { intensity: 1.55, color: '#fff0e0' },
-      top: { intensity: 2.5, color: '#fff7ee' },
-      rimL: { intensity: 2.7, color: '#ffc15e' },
-      rimR: { intensity: 2.85, color: '#ffd27a' },
-      corner: { intensity: 2.9, color: '#ffd6a6' },
-      woodAccent: { intensity: 3.4, color: '#ffc48c' },
+      warmSpot: { intensity: 2.5, color: '#ffc883' },
+      fill: { intensity: 1.5, color: '#fff0e0' },
+      top: { intensity: 2.6, color: '#fff6ec' },
+      centerSpot: { intensity: 6.8, color: '#fff4e8' },
+      rimL: { intensity: 3.1, color: '#ffbf59' },
+      rimR: { intensity: 3.3, color: '#ffd27a' },
+      corner: { intensity: 2.95, color: '#ffd2a0' },
+      woodAccent: { intensity: 3.5, color: '#ffc18a' },
     },
     backdrop: {
-      color: '#f21a2a',
-      powerLumens: 200,
-      angleDeg: 48,
-      penumbra: 0.78,
-      distance: 3.0,
+      color: '#ff192b',
+      powerLumens: 235,
+      angleDeg: 45,
+      penumbra: 0.72,
+      distance: 2.9,
     },
-    focused: false,
-    beamOpacity: 0.045,
+    focused: true,
+    beamOpacity: 0.065,
   },
 };
 

@@ -647,7 +647,7 @@ export class LightingManager {
     this.lightRig.add(this.ambientLight, this.hemisphereLight);
 
     FIXTURE_SPECS.forEach((spec) => this.fixtures.push(this.createFixture(spec)));
-    this.createDustMotes();
+    // Floating dust motes removed per user request.
     const backdropFixture = this.fixtures.find((fixture) => fixture.group === 'backdrop');
     if (backdropFixture) {
       this.backdropModel = this.createBackdropFixtureModel(backdropFixture);
@@ -1137,9 +1137,7 @@ export class LightingManager {
         fixture.group === 'backdrop' && fixture.targetPowerLumens > 0.002 ? 0.14 : 0;
     }
 
-    const keyFixture = this.fixtures.find((fixture) => fixture.group === 'key');
-    this.targetDustOpacity =
-      this.showBeams && (keyFixture?.targetIntensity ?? 0) > 0.002 ? 0.22 : 0;
+    this.targetDustOpacity = 0;
   }
 
   private beginPeakDropDown(state: LuxuryStudioState) {
@@ -3267,20 +3265,12 @@ export class LightingManager {
       }
     }
 
-    this.currentDustOpacity = THREE.MathUtils.lerp(
-      this.startDustOpacity,
-      this.targetDustOpacity,
-      progress
-    );
-    if (this.dustMaterial && this.dustPoints) {
-      this.dustMaterial.opacity = this.currentDustOpacity;
-      const keyFixture = this.fixtures.find((fixture) => fixture.group === 'key');
-      if (keyFixture) this.dustMaterial.color.copy(keyFixture.light.color);
-      this.dustPoints.visible = this.currentDustOpacity > 0.002;
+    this.currentDustOpacity = 0;
+    if (this.dustPoints) {
+      this.dustPoints.visible = false;
     }
 
     this.updateFixtureMotion(elapsedSeconds, progress);
-    this.updateDustMotes(elapsedSeconds);
   }
 
   private updateFixtureMotion(elapsedSeconds: number, progress: number) {

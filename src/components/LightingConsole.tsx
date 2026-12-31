@@ -158,8 +158,10 @@ const RED_PROP_TILES: {
 const RED_SCENE_TILE_OVERRIDES: Partial<
   Record<LightToggleKey, Pick<LightTileConfig, 'label' | 'subtitle'>>
 > = {
-  leftCornerLightOn: { label: 'Góc trái', subtitle: 'Bàn & Mẫu' },
-  columnLightsOn: { label: 'Rọi bục sau', subtitle: 'Khung gỗ cao' },
+  leftCornerLightOn: { label: 'Quét sàn trái', subtitle: 'Bàn & Cánh hoa' },
+  columnLightsOn: { label: 'Quét bục gỗ', subtitle: 'Wood Wash' },
+  rimLightOn: { label: 'Viền tóc vàng', subtitle: 'Amber Rim' },
+  backdropLightOn: { label: 'Rọi nón S-WORLD', subtitle: 'Cone Spot' },
   lanternLightOn: { label: 'Rọi ấm nền', subtitle: 'Warm Spot gốc' },
 };
 

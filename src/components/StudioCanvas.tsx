@@ -44,23 +44,36 @@ const RED_COLOR_GRADE_SHADER = {
       vec3 src = clamp(texel.rgb, 0.0, 1.0);
       vec3 c = src;
 
-      // Gentle filmic contrast without shifting neutral surfaces toward red.
-      vec3 sCurve = c * c * (3.0 - 2.0 * c);
-      c = mix(c, sCurve, 0.3);
+      // Reference S-WORLD film response: warm copper mids, rich red fabrics,
+      // gentle highlight roll-off and detail retained in the dark corners.
+      float sourceLuma = dot(c, vec3(0.299, 0.587, 0.114));
+      c = (c - vec3(0.42)) * 1.075 + vec3(0.42);
+      c = max(c, vec3(0.0));
 
       float luma = dot(c, vec3(0.299, 0.587, 0.114));
-      float saturation = mix(1.04, 0.98, smoothstep(0.45, 0.95, luma));
-      c = mix(vec3(luma), c, saturation);
+      float highMask = smoothstep(0.48, 0.92, luma);
+      float shadowMask = 1.0 - smoothstep(0.025, 0.24, luma);
+      float redFabricMask = smoothstep(0.035, 0.14, c.r - max(c.g, c.b));
 
-      // Keep whites and skin neutral; reserve a very subtle amber bias for highlights.
-      float highMask = smoothstep(0.62, 0.94, luma);
-      vec3 warmHighlight = c * vec3(1.008, 1.004, 0.994);
-      c = mix(c, warmHighlight, highMask * 0.22);
+      // Copper/amber bias lives mainly in the mids and lit wall/wood. Protect
+      // saturated reds so dresses and crimson accents stay red, not orange.
+      vec3 copper = c * vec3(1.045, 1.018, 0.958) + vec3(0.008, 0.003, 0.0);
+      float copperMix = (0.34 + highMask * 0.34) * (1.0 - redFabricMask * 0.72);
+      c = mix(c, copper, copperMix);
 
-      float shadowMask = 1.0 - smoothstep(0.02, 0.32, luma);
-      c += vec3(0.0025, 0.0023, 0.002) * shadowMask;
-      c = max(c - 0.006, 0.0);
-      c = pow(clamp(c, 0.0, 1.0), vec3(1.025));
+      // Gently lift the copper midtones seen in the reference while keeping the
+      // deep corners and rolling off highlights instead of clipping pale wood.
+      float midMask = smoothstep(0.035, 0.28, luma) * (1.0 - smoothstep(0.62, 0.9, luma));
+      c += vec3(0.036, 0.021, 0.009) * midMask;
+      c += vec3(0.009, 0.004, 0.001) * shadowMask;
+      c = c / (vec3(1.0) + max(c - vec3(0.78), vec3(0.0)) * 0.42);
+
+      float gradedLuma = dot(c, vec3(0.299, 0.587, 0.114));
+      float saturation = mix(1.035, 0.97, smoothstep(0.58, 0.94, gradedLuma));
+      c = mix(vec3(gradedLuma), c, saturation);
+      c = clamp(c, 0.0, 1.0);
+      // Retain a hint of the source luminance in shadows for a natural room feel.
+      c = mix(c, max(c, vec3(sourceLuma * 0.035, sourceLuma * 0.022, 0.008)), shadowMask * 0.2);
 
       vec3 graded = mix(src, c, clamp(uStrength, 0.0, 1.0));
       gl_FragColor = vec4(graded, texel.a);

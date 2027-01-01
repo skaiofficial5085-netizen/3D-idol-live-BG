@@ -41,9 +41,6 @@ type UiTheme = 'light' | 'dark';
 
 const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   activeScene: 'greek',
-  redPetalsOn: true,
-  redRugOn: false,
-  redDummyOn: false,
   redLook: 'auto',
   redHideFixtures: true,
   redCenterSpotOn: true,
@@ -315,9 +312,6 @@ function loadPersistedStudioState(): LuxuryStudioState {
             INITIAL_STUDIO_STATE.activeScene
           )
         : INITIAL_STUDIO_STATE.activeScene,
-    redPetalsOn: readOptionalBoolean('redPetalsOn', INITIAL_STUDIO_STATE.redPetalsOn),
-    redRugOn: readOptionalBoolean('redRugOn', INITIAL_STUDIO_STATE.redRugOn),
-    redDummyOn: readOptionalBoolean('redDummyOn', INITIAL_STUDIO_STATE.redDummyOn),
     redLook: readOptionalChoice(
       'redLook',
       isRedLookId,

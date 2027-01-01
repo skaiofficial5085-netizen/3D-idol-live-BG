@@ -1181,11 +1181,6 @@ export class RedLightingManager {
     this.keyLight.castShadow = state.shadowsEnabled;
     this.applyFixtureVisibility();
 
-    // Sync toggleable Red Studio props immediately
-    this.components.petals.visible = state.redPetalsOn;
-    this.components.rug.visible = state.redRugOn;
-    this.components.dummy.visible = state.redDummyOn;
-
     const wasInitialized = this.hasInitialized;
     const lookControlChanged = state.redLook !== this.redLook;
     this.redLook = state.redLook;

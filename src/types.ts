@@ -200,14 +200,11 @@ export type RedFixtureTintMap = Partial<Record<RedFixtureId, string>>;
 
 export interface LuxuryStudioState {
   activeScene: StudioSceneId;
-  redPetalsOn: boolean;
-  redRugOn: boolean;
-  redDummyOn: boolean;
   /** Red Studio only: active lighting look. `auto` lets the Red manager follow the music. */
   redLook: RedLookId;
   /** Red Studio only: hide physical fixture models while keeping lights, beams and glow. */
   redHideFixtures: boolean;
-  /** Red Studio only: overhead center-dancer spot, only active when overall level is `dark`. */
+  /** Red Studio only: overhead center-dancer spot toggle. */
   redCenterSpotOn: boolean;
   /** Red Studio only: warm floor pool follows the overhead center spot. */
   redCenterFloorWashOn: boolean;

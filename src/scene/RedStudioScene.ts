@@ -46,9 +46,6 @@ export interface RedHtmlSpot {
 export interface RedStudioSceneComponents {
   root: THREE.Group;
   stage: THREE.Group;
-  petals: THREE.Group;
-  rug: THREE.Mesh;
-  dummy: THREE.Group;
   wall: THREE.Mesh;
   floor: THREE.Mesh;
   htmlSpot: RedHtmlSpot;
@@ -741,25 +738,9 @@ export function buildRedLivestreamStudioScene(options: {
     htmlSpot = { model: htmlSpotModel, beam, beamMat, glow: spotGlow, glowMat, lensMat };
   }
 
-  // The HTML studio has no extra props; keep empty placeholders so the Red
-  // lighting manager/UI interface stays stable.
-  const petals = new THREE.Group();
-  petals.visible = false;
-  const rug = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.01, 0.01),
-    new THREE.MeshBasicMaterial({ visible: false })
-  );
-  rug.visible = false;
-  const dummy = new THREE.Group();
-  dummy.visible = false;
-  root.add(petals, rug, dummy);
-
   return {
     root,
     stage,
-    petals,
-    rug,
-    dummy,
     wall,
     floor,
     htmlSpot,

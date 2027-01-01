@@ -1,24 +1,47 @@
 import * as THREE from 'three';
+import sw001StudioBackground from '../assets/sw001-bg.jpg';
 
+/**
+ * Red Studio S-WORLD 001 — reference frame and stage reproduction of the
+ * "SW001 Studio livestream 3D" HTML source (984 × 1474 projection frame).
+ */
 export const RED_STUDIO_REF = {
-  w: 985,
-  h: 1331,
-  f: 1350,
+  w: 984,
+  h: 1474,
+  f: 1711,
   cx: 492,
-  cy: 620,
-  camH: 1.45,
-  yaw: THREE.MathUtils.degToRad(12),
-  z0: 3.0,
+  cy: 536,
+  camH: 1.7,
 } as const;
 
-export const RED_STUDIO_REF_FRAME = {
-  l: -RED_STUDIO_REF.cx / RED_STUDIO_REF.f,
-  r: (RED_STUDIO_REF.w - RED_STUDIO_REF.cx) / RED_STUDIO_REF.f,
-  t: RED_STUDIO_REF.cy / RED_STUDIO_REF.f,
-  b: -(RED_STUDIO_REF.h - RED_STUDIO_REF.cy) / RED_STUDIO_REF.f,
+/** Fixed home view used by the HTML studio scene. */
+export const RED_STUDIO_VIEW = {
+  h: 2.02,
+  cy: 445,
 } as const;
 
-export const RED_STUDIO_WALL_Z = -1.9;
+/**
+ * Wall distance used by RedLightingManager inside the light-rig local space.
+ * The light rig is offset by RED_STUDIO_LIGHT_RIG_POSITION so this maps onto
+ * the new projected room's back wall behind the S-WORLD 001 mark.
+ */
+export const RED_STUDIO_WALL_Z = -4.2;
+
+/** Offset that maps the legacy Red light-rig coordinates onto the new studio. */
+export const RED_STUDIO_LIGHT_RIG_POSITION = {
+  x: -0.08,
+  y: 0,
+  z: -5.45,
+} as const;
+
+export interface RedHtmlSpot {
+  model: THREE.Group;
+  beam: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
+  beamMat: THREE.ShaderMaterial;
+  glow: THREE.Sprite;
+  glowMat: THREE.SpriteMaterial;
+  lensMat: THREE.MeshBasicMaterial;
+}
 
 export interface RedStudioSceneComponents {
   root: THREE.Group;
@@ -28,6 +51,7 @@ export interface RedStudioSceneComponents {
   dummy: THREE.Group;
   wall: THREE.Mesh;
   floor: THREE.Mesh;
+  htmlSpot: RedHtmlSpot;
   tableTopY: number;
   platformTopY: number;
   stepY: number;
@@ -40,15 +64,16 @@ export function applyRedStudioRefProjection(
   zoomPercent: number
 ) {
   const safeZoom = THREE.MathUtils.clamp(zoomPercent, 50, 150) / 100;
-  const f = RED_STUDIO_REF_FRAME;
-  const kBase = Math.min(width / (f.r - f.l), height / (f.t - f.b));
-  const k = kBase * safeZoom;
-  const pcx = width / 2 - ((f.l + f.r) / 2) * k;
-  const pcy = height / 2 + ((f.t + f.b) / 2) * k;
+  const ref = RED_STUDIO_REF;
+  const view = RED_STUDIO_VIEW;
+  const s = Math.min(width / ref.w, height / ref.h) * safeZoom;
+  const k = ref.f * s;
   const n = camera.near;
+  const pcx = width / 2 + (ref.cx - ref.w / 2) * s;
+  const pcy = (height - ref.h * s) / 2 + view.cy * s;
 
-  camera.position.set(0, RED_STUDIO_REF.camH, 0);
-  camera.lookAt(0, RED_STUDIO_REF.camH, -3.35);
+  camera.position.set(0, view.h, 0);
+  camera.lookAt(0, view.h, -6);
   camera.aspect = width / height;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / 2 / k));
   camera.projectionMatrix.makePerspective(
@@ -66,25 +91,13 @@ export function buildRedLivestreamStudioScene(options: {
   isSoftwareGl: boolean;
   maxAnisotropy: number;
 }): RedStudioSceneComponents {
-  const sinY = Math.sin(RED_STUDIO_REF.yaw);
-  const cosY = Math.cos(RED_STUDIO_REF.yaw);
-
-  const bp = (px: number, py: number, w: number) => {
-    const dx = (px - RED_STUDIO_REF.cx) / RED_STUDIO_REF.f;
-    const dy = -(py - RED_STUDIO_REF.cy) / RED_STUDIO_REF.f;
-    const t = (w + RED_STUDIO_REF.z0 * cosY) / (cosY + dx * sinY);
-    return {
-      u: t * dx * cosY + (RED_STUDIO_REF.z0 - t) * sinY,
-      y: RED_STUDIO_REF.camH + t * dy,
-    };
-  };
-  const U = (px: number, py: number, w: number) => bp(px, py, w).u;
-  const Y = (px: number, py: number, w: number) => bp(px, py, w).y;
+  const ref = RED_STUDIO_REF;
+  const maxAniso = options.isSoftwareGl ? 1 : Math.min(8, options.maxAnisotropy || 4);
 
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const maxAniso = options.isSoftwareGl ? 1 : Math.min(8, options.maxAnisotropy || 4);
 
+  /* ---------- Vân gỗ tự nhiên, hơi cũ (port nguyên từ HTML) ---------- */
   const woodTexture = (base: string) => {
     const c = document.createElement('canvas');
     c.width = 1024;
@@ -92,7 +105,6 @@ export function buildRedLivestreamStudioScene(options: {
     const g = c.getContext('2d')!;
     g.fillStyle = base;
     g.fillRect(0, 0, 1024, 256);
-
     for (let i = 0; i < 40; i++) {
       g.fillStyle =
         rnd() < 0.5
@@ -132,11 +144,9 @@ export function buildRedLivestreamStudioScene(options: {
       g.fill();
     }
     for (let i = 0; i < 260; i++) {
-      g.fillStyle =
-        rnd() < 0.5 ? 'rgba(255,232,190,.22)' : 'rgba(50,25,8,.25)';
+      g.fillStyle = rnd() < 0.5 ? 'rgba(255,232,190,.22)' : 'rgba(50,25,8,.25)';
       g.fillRect(rnd() * 1024, rnd() * 256, 2 + rnd() * 26, 1 + rnd() * 1.4);
     }
-
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -144,35 +154,49 @@ export function buildRedLivestreamStudioScene(options: {
     return t;
   };
 
-  // Non-metal wood keeps envMapIntensity = 0 so Dark mode stays deeply cinematic
-  const woods = ['#7d321b', '#883920', '#722a16', '#914025'].map(
+  /* ---------- Phép chiếu từ ảnh nền chuẩn 984 × 1474 ---------- */
+  const X = (sx: number, z: number) => ((sx - 48 - ref.cx) * z) / ref.f;
+  const Y = (sy: number, z: number) => ref.camH - ((sy - 481 - ref.cy) * z) / ref.f;
+
+  const woods = ['#b8602c', '#c56a30', '#a85427', '#cf7636'].map(
     (b) =>
       new THREE.MeshStandardMaterial({
         map: woodTexture(b),
-        roughness: 0.68,
+        roughness: 0.42,
         metalness: 0,
-        envMapIntensity: 0,
       })
   );
+  // HTML wood grade: gain [0.92, 0.95, 1.05], offset [-5, -5, 6] / 255.
+  const woodGain = new THREE.Vector3(0.92, 0.95, 1.05);
+  const woodOff = new THREE.Vector3(-5 / 255, -5 / 255, 6 / 255);
+  woods.forEach((mat) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.gain = { value: woodGain };
+      shader.uniforms.off = { value: woodOff };
+      shader.fragmentShader =
+        'uniform vec3 gain, off;\n' +
+        shader.fragmentShader.replace(
+          '#include <colorspace_fragment>',
+          '#include <colorspace_fragment>\n  gl_FragColor.rgb = clamp(gl_FragColor.rgb * gain + off, 0., 1.);'
+        );
+    };
+  });
   const pickWood = () => woods[Math.floor(rnd() * woods.length)];
 
   const root = new THREE.Group();
   const stage = new THREE.Group();
-  stage.position.set(0, 0, -RED_STUDIO_REF.z0);
-  stage.rotation.y = -RED_STUDIO_REF.yaw;
   root.add(stage);
 
   const edgeMat = new THREE.LineBasicMaterial({
-    color: '#3b1d0a',
+    color: '#2a1206',
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.4,
   });
 
-  const grainUV = (geo: THREE.BoxGeometry, sx: number, sy: number, sz: number) => {
+  const grainUV = (geo: THREE.BoxGeometry, size: [number, number, number]) => {
     const p = geo.attributes.position;
     const n = geo.attributes.normal;
     const uv = geo.attributes.uv;
-    const size = [sx, sy, sz];
     const long = size.indexOf(Math.max(...size));
     const ou = rnd();
     const ov = rnd();
@@ -188,25 +212,26 @@ export function buildRedLivestreamStudioScene(options: {
 
   const woodMesh = (sx: number, sy: number, sz: number, parent: THREE.Object3D = stage) => {
     const geo = new THREE.BoxGeometry(sx, sy, sz);
-    grainUV(geo, sx, sy, sz);
+    grainUV(geo, [sx, sy, sz]);
     const m = new THREE.Mesh(geo, pickWood());
-    m.castShadow = m.receiveShadow = true;
+    m.castShadow = true;
+    m.receiveShadow = true;
     m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
     parent.add(m);
     return m;
   };
 
   const box = (
-    u1: number,
-    u2: number,
+    x1: number,
+    x2: number,
     y1: number,
     y2: number,
-    w1: number,
-    w2: number,
+    z1: number,
+    z2: number,
     parent: THREE.Object3D = stage
   ) => {
-    const m = woodMesh(u2 - u1, y2 - y1, w2 - w1, parent);
-    m.position.set((u1 + u2) / 2, (y1 + y2) / 2, -(w1 + w2) / 2);
+    const m = woodMesh(x2 - x1, y2 - y1, z2 - z1, parent);
+    m.position.set((x1 + x2) / 2, (y1 + y2) / 2, -(z1 + z2) / 2);
     return m;
   };
 
@@ -222,392 +247,510 @@ export function buildRedLivestreamStudioScene(options: {
     const len = dir.length();
     dir.normalize();
     const m = woodMesh(len, wide, thick);
-    const side = Math.abs(dir.z) > 0.7 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
-    const up = new THREE.Vector3().crossVectors(side, dir).normalize();
-    const z = new THREE.Vector3().crossVectors(dir, up).normalize();
-    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(dir, up, z));
+    const up = new THREE.Vector3()
+      .crossVectors(new THREE.Vector3(0, 0, 1), dir)
+      .normalize();
+    m.quaternion.setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(dir, up, new THREE.Vector3().crossVectors(dir, up))
+    );
     m.position.copy(A).add(B).multiplyScalar(0.5);
-    return m;
   };
 
-  const nailGeo = new THREE.CircleGeometry(0.008, 10);
-  const nailMat = new THREE.MeshStandardMaterial({
-    color: '#3a2c22',
-    roughness: 0.36,
-    metalness: 0.72,
-    envMapIntensity: 0.85,
-  });
-  const nail = (u: number, y: number, w: number, parent: THREE.Object3D = stage) => {
-    const m = new THREE.Mesh(nailGeo, nailMat);
-    m.position.set(u, y, -(w - 0.0015));
-    parent.add(m);
-  };
-
-  // BỤC CHÍNH
-  const PY = Y(950, 722, 0.22);
-  const pL = U(322, 735, 0.22);
-  const pR = U(985, 735, 0.22) + 0.22;
-  const pJ = U(742, 750, 0.22);
-  for (let i = 0; i < 6; i++) {
-    const w1 = 0.205 + i * 0.15;
-    const w2 = w1 + 0.147;
-    box(pL, pJ - 0.002, PY - 0.035, PY, w1, w2);
-    box(pJ + 0.002, pR, PY - 0.035, PY, w1, w2);
+  /* ====== Bục chính ====== */
+  const PT = 1.01;
+  const PF = 5.6;
+  const PB = 6.75;
+  const PL = X(103, PF);
+  const PR = X(938, PF);
+  const PJ = X(418, PF);
+  for (let i = 0; i < 5; i++) {
+    const z = PF - 0.015 + i * 0.235;
+    box(PL - 0.01, PJ - 0.002, PT - 0.035, PT, z, z + 0.232);
+    box(PJ + 0.002, PR + 0.01, PT - 0.035, PT, z, z + 0.232);
   }
-  box(pL + 0.008, pJ - 0.002, PY - 0.135, PY - 0.035, 0.22, 0.255);
-  box(pJ + 0.002, pR - 0.008, PY - 0.135, PY - 0.035, 0.22, 0.255);
-  box(pL + 0.008, pR - 0.008, PY - 0.135, PY - 0.035, 1.05, 1.085);
-  box(pL + 0.008, pL + 0.043, PY - 0.135, PY - 0.035, 0.255, 1.05);
-  box(pR - 0.043, pR - 0.008, PY - 0.135, PY - 0.035, 0.255, 1.05);
-
-  const STEP = Y(270, 1200, 0.02);
-  const postL = U(340, 900, 0.275);
-  const postM = U(688, 1000, 0.275);
-  const postR = pR - 0.09;
-  const P = 0.037;
-  for (const u of [postL, postM, postR]) {
-    box(u - P, u + P, 0, PY - 0.035, 0.256, 0.326);
-    box(u - P, u + P, 0, PY - 0.135, 0.975, 1.047);
-    nail(u - 0.012, PY - 0.065, 0.22);
-    nail(u + 0.014, PY - 0.105, 0.22);
+  box(PL, PJ - 0.002, PT - 0.14, PT - 0.035, PF, PF + 0.045);
+  box(PJ + 0.002, PR, PT - 0.14, PT - 0.035, PF, PF + 0.045);
+  box(PL, PR, PT - 0.14, PT - 0.035, PB - 0.045, PB);
+  box(PL, PL + 0.045, PT - 0.14, PT - 0.035, PF + 0.045, PB - 0.045);
+  box(PR - 0.045, PR, PT - 0.14, PT - 0.035, PF + 0.045, PB - 0.045);
+  for (const [a, b] of [
+    [103, 142],
+    [893, 935],
+  ]) {
+    box(X(a, PF), X(b, PF), 0, PT - 0.035, PF, PF + 0.12);
   }
-  const LY = 0.27;
-  box(postL + P, postR - P, LY, LY + 0.085, 0.995, 1.028);
-  box(postL + P, postR - P, LY - 0.045, LY + 0.04, 0.62, 0.655);
-  for (const u of [postL, postM, postR]) {
-    box(u - 0.018, u + 0.018, LY - 0.045, LY + 0.04, 0.326, 0.975);
+  for (const [a, b] of [
+    [167, 200],
+    [202, 236],
+    [790, 815],
+    [836, 867],
+  ]) {
+    box(X(a, 6.65), X(b, 6.65), 0, PT - 0.14, 6.65, 6.74);
   }
-  const kneeY = Y(356, 916, 0.25);
-  strut([postL + P - 0.01, kneeY, 0.274], [U(450, 775, 0.25), PY - 0.13, 0.274], 0.062, 0.03);
-  strut([postR - P + 0.01, kneeY + 0.08, 0.274], [postR - 0.42, PY - 0.13, 0.274], 0.062, 0.03);
-  strut([postL, kneeY, 0.31], [postL, PY - 0.15, 0.78], 0.062, 0.03);
-  strut([postL, LY + 0.1, 1.0], [postL, PY - 0.16, 0.55], 0.055, 0.028);
+  box(X(236, 6.6), X(838, 6.6), 0.06, 0.16, 6.6, 6.65);
+  strut([X(702, 6.55), Y(1272, 6.55), 6.55], [X(825, 6.55), Y(1405, 6.55), 6.55], 0.085, 0.04);
+  for (const x of [PL + 0.02, PR - 0.06]) {
+    box(x, x + 0.04, 0.1, 0.19, PF + 0.12, 6.65);
+  }
 
-  // BẬC GỖ THẤP PHÍA TRƯỚC
-  const addStep = (u1: number, w1: number, u2: number, w2: number) => {
-    const g = new THREE.Group();
-    g.position.set(u1, 0, -w1);
-    g.rotation.y = Math.atan2(w2 - w1, u2 - u1);
-    stage.add(g);
-    const L = Math.hypot(u2 - u1, w2 - w1);
-    const d = 0.37;
-    box(0, L, STEP - 0.032, STEP, 0, d / 2 - 0.004, g);
-    box(0, L, STEP - 0.032, STEP, d / 2 + 0.004, d, g);
-    for (const u of [0.008, L - 0.063]) {
-      box(u, u + 0.055, 0, STEP - 0.032, 0.012, 0.06, g);
-      box(u, u + 0.055, 0, STEP - 0.032, d - 0.06, d - 0.012, g);
-      box(u, u + 0.055, STEP - 0.075, STEP - 0.032, 0.06, d - 0.06, g);
-      nail(u + 0.027, STEP - 0.05, 0.012, g);
-    }
-  };
-  const sJ = U(774, 1224, 0.09);
-  addStep(U(270, 1200, 0.02), 0.02, sJ - 0.004, 0.09);
-  addStep(sJ + 0.006, -0.097, pR + 0.02, -0.065);
-
-  {
-    const r = U(702, 1100, 0.09);
-    const l = r - 0.44;
-    const w1 = 0.075;
-    const w2 = 0.335;
-    const top = STEP + 0.62;
+  /* ====== Bậc dài thấp phía trước bục + hộp ====== */
+  const ST = 0.14;
+  const SF = 4.85;
+  for (const [a, b] of [
+    [-0.01, 524],
+    [528, 962],
+  ]) {
+    const x1 = a < 0 ? X(10, SF) : X(a, SF);
+    const x2 = X(b, SF);
     for (let i = 0; i < 3; i++) {
-      box(l - 0.02, r + 0.02, top - 0.035, top, w1 - 0.015 + i * 0.097, w1 - 0.015 + i * 0.097 + 0.094);
+      box(x1, x2, ST - 0.035, ST, SF + i * 0.2, SF + i * 0.2 + 0.195);
     }
-    for (const u of [l, r - 0.055]) {
-      for (const w of [w1, w2 - 0.055]) {
-        box(u, u + 0.055, STEP, top - 0.035, w, w + 0.055);
+    box(x1 + 0.02, x2 - 0.02, ST - 0.085, ST - 0.035, SF + 0.02, SF + 0.05);
+    for (const x of [x1 + 0.03, x2 - 0.08]) {
+      for (const z of [SF + 0.03, SF + 0.5]) {
+        box(x, x + 0.05, 0, ST - 0.035, z, z + 0.06);
       }
     }
-    for (const w of [w1 - 0.028, w2]) {
-      box(l - 0.025, r + 0.025, STEP + 0.085, STEP + 0.15, w, w + 0.028);
+  }
+  box(X(444, 4.9), X(579, 4.9), ST, Y(1512, 4.9), 4.9, 5.22);
+  box(X(443, 4.9), X(580, 4.9), Y(1512, 4.9), Y(1503, 4.9), 4.89, 5.23);
+  box(X(20, 5.72), X(165, 5.72), ST, Y(1462, 5.72), 5.72, 6.2); // bục nhỏ bên trái
+
+  /* ====== Bàn cao mép phải ====== */
+  {
+    const z = 5.55;
+    const x1 = X(908, z);
+    const x2 = X(1062, z);
+    const top = Y(1192, z);
+    box(x1, x2, top - 0.04, top, z, z + 0.45);
+    box(x1 + 0.02, x2 - 0.02, top - 0.12, top - 0.04, z + 0.02, z + 0.05);
+    for (const x of [x1 + 0.07, x2 - 0.13]) {
+      for (const d of [0.03, 0.36]) {
+        box(x, x + 0.065, 0, top - 0.04, z + d, z + d + 0.065);
+      }
     }
-    for (const u of [l - 0.025, r - 0.003]) {
-      box(u, u + 0.028, STEP + 0.085, STEP + 0.15, w1, w2);
+    for (const d of [0.01, 0.43]) {
+      box(x1 + 0.06, x2 - 0.06, 0.1, 0.18, z + d, z + d + 0.025);
     }
   }
 
-  // BÀN GỖ RIÊNG BÊN TRÁI
-  const TY = PY;
-  const tL = U(-8, 718, 0.35);
-  const tR = Math.min(U(304, 718, 0.35), pL - 0.015);
-  const tB = 0.93;
-  box(tL, tR, TY - 0.03, TY, 0.35, 0.8);
-  box(tL, U(455, 675, 0.9), TY - 0.03, TY, 0.8, tB + 0.03);
-  box(tL + 0.012, tR - 0.012, TY - 0.065, TY - 0.03, 0.365, 0.39);
-  box(tL + 0.012, tR - 0.012, TY - 0.065, TY - 0.03, tB - 0.045, tB - 0.02);
-  const legs: [number, number][] = [
-    [tL + 0.045, 0.39],
-    [tR - 0.045, 0.39],
-    [tL + 0.045, tB - 0.03],
-    [tR - 0.045, tB - 0.03],
-  ];
-  for (const [u, w] of legs) {
-    box(u - 0.028, u + 0.028, 0, TY - 0.03, w - 0.028, w + 0.028);
-  }
-  const BY = Y(160, 1048, 0.36);
-  box(tL + 0.006, tR - 0.006, BY - 0.033, BY + 0.033, 0.335, 0.362);
-  box(tL + 0.073, tR - 0.073, BY - 0.03, BY + 0.03, tB - 0.045, tB - 0.015);
-  box(tL + 0.022, tL + 0.055, BY - 0.03, BY + 0.03, 0.42, tB - 0.06);
-  box(tR - 0.055, tR - 0.022, BY - 0.03, BY + 0.03, 0.42, tB - 0.06);
-  const midU = (tL + tR) / 2 - 0.06;
-  box(midU - 0.026, midU + 0.026, 0, TY - 0.03, tB - 0.055, tB - 0.003);
-  strut([tL + 0.07, TY - 0.09, tB - 0.03], [midU - 0.03, BY + 0.05, tB - 0.03], 0.048, 0.024);
-  strut([tR - 0.07, TY - 0.09, tB - 0.03], [midU + 0.03, BY + 0.05, tB - 0.03], 0.048, 0.024);
-  strut([tL + 0.045, TY - 0.09, 0.42], [tL + 0.045, BY + 0.05, tB - 0.07], 0.048, 0.024);
-  for (const u of [tL + 0.045, tR - 0.045]) {
-    nail(u, TY - 0.05, 0.365);
-    nail(u, BY, 0.335);
-  }
-
-  // KHUNG GIÀN CAO PHÍA SAU (LAN CAN)
-  const railW = 1.14;
-  const railTop = (Y(470, 188, railW) + Y(985, 150, railW)) / 2;
-  const railBot = (Y(470, 217, railW) + Y(985, 186, railW)) / 2;
-  const deckW = 0.85;
-  const deckTop = (Y(452, 332, deckW) + Y(985, 305, deckW)) / 2;
-  const deckBot = (Y(452, 366, deckW) + Y(985, 349, deckW)) / 2;
-  const dL = U(408, 350, deckW);
-  const dR = U(985, 325, deckW) + 0.2;
-  const rL = U(468, 200, railW);
-  const rR = dR + 0.06;
-
-  box(dL, dR, deckBot, deckTop - 0.008, deckW, deckW + 0.04);
-  box(dL, dR, deckBot, deckTop - 0.008, 1.31, 1.35);
-  for (let i = 0; i < 3; i++) {
-    box(dL, dR, deckTop - 0.03, deckTop, deckW + i * 0.168, deckW + i * 0.168 + (i === 2 ? 0.164 : 0.163));
-  }
-  for (const u of [dL, (dL + dR) / 2, dR - 0.04]) {
-    box(u, u + 0.04, deckBot, deckTop - 0.03, deckW + 0.04, 1.31);
-  }
-  box(rL, rR, railBot, railTop, railW, railW + 0.045);
-  const cL = U(710, 165, railW - 0.02);
-  const cR = U(852, 160, railW - 0.02);
-  box(cL, cR, railTop, railTop + 0.045, railW - 0.02, railW + 0.06);
-  box(cL, cR, railBot, railTop, railW - 0.022, railW - 0.001);
-  const post = (px1: number, px2: number, py: number, w: number): [number, number] => [
-    U(px1, py, w),
-    U(px2, py, w),
-  ];
+  /* ====== Giàn cao + lan can ====== */
+  const GF = 6.62;
+  const GB = 6.98;
+  const DT = Y(902, GF);
+  const DB = Y(938, GF);
+  const RT = Y(771, GB - 0.05);
+  const RB = Y(805, GB - 0.05);
+  box(X(198, 6.93), X(820, 6.93), RB, RT, 6.93, 6.99); // tay vịn
   for (const [a, b] of [
-    post(473, 501, 270, railW),
-    post(712, 731, 270, railW),
-    post(842, 858, 260, railW),
+    [200, 228],
+    [793, 820],
   ]) {
-    box(a, b, deckTop, railBot, railW + 0.005, railW + 0.065);
-    nail((a + b) / 2, railBot + 0.04, railW);
+    box(X(a, 6.99), X(b, 6.99), 0, RB, 6.99, 7.08);
   }
-  box(rR - 0.1, rR - 0.045, deckTop, railBot, railW + 0.005, railW + 0.065);
-  box(U(712, 300, railW - 0.02), U(858, 290, railW - 0.02), deckTop, deckTop + 0.085, railW - 0.02, railW + 0.02);
-  strut([dL + 0.035, deckTop - 0.01, deckW + 0.04], [rL + 0.025, railTop - 0.035, railW + 0.022], 0.075, 0.04);
-  const lp = U(472, 450, 0.9);
-  box(lp - 0.045, lp + 0.035, 0, deckBot, 0.89, 0.96);
-  box(lp, lp + 0.075, 0, deckBot, 1.27, 1.335);
-  const mp = U(850, 450, 1.15);
-  box(mp - 0.035, mp + 0.035, 0, deckBot, 1.12, 1.19);
-  box(mp - 0.035, mp + 0.035, 0, deckBot, 1.31, 1.38);
-  box(dR - 0.11, dR - 0.04, 0, deckBot, 0.89, 0.96);
-  box(dR - 0.11, dR - 0.04, 0, deckBot, 1.31, 1.38);
-  strut([U(665, 372, 1.11), deckBot + 0.01, 1.105], [U(885, 655, 1.11), PY + 0.07, 1.105], 0.08, 0.035);
-  const lad = U(925, 500, 1.45);
-  box(lad - 0.03, lad + 0.03, 0, deckBot, 1.42, 1.48);
-  for (const py of [482, 610]) {
-    box(lad + 0.03, dR, Y(960, py, 1.45) - 0.03, Y(960, py, 1.45) + 0.03, 1.43, 1.47);
+  box(X(160, GF), X(856, GF), DB, DT - 0.012, GF, GF + 0.05); // dầm trước
+  box(X(160, GF), X(856, GF), DB, DT - 0.012, GB - 0.05, GB);
+  for (let i = 0; i < 2; i++) {
+    box(X(158, GF), X(859, GF), DT - 0.022, DT, GF - 0.01 + i * 0.19, GF - 0.01 + i * 0.19 + 0.186);
   }
-  box(dR - 0.06, dR, 0, deckBot, 1.42, 1.48);
-  for (const u of [dL + 0.05, mp]) nail(u, (deckTop + deckBot) / 2, deckW);
-  for (let u = dL + 0.5; u < dR; u += 0.55) nail(u, deckBot + 0.03, deckW);
+  for (const [a, b] of [
+    [162, 190],
+    [825, 855],
+  ]) {
+    box(X(a, GF + 0.05), X(b, GF + 0.05), 0, DB, GF + 0.05, GF + 0.14);
+  }
+  strut([X(152, GF), DT - 0.02, GF], [X(195, 6.95), RT - 0.05, 6.95], 0.075, 0.04); // đầu xiên
+  box(X(150, GF), X(163, GF), Y(1070, GF), DB, GF, GF + 0.06);
+  strut([X(393, 6.8), DB + 0.02, 6.8], [X(612, 6.8), PT, 6.8], 0.085, 0.04); // chống chéo
 
-  // GHẾ / BỤC NHỎ TRÊN MẶT BỤC
-  const s1 = U(878, 600, 0.45);
-  const s2 = s1 + 0.44;
-  const SY = PY + 0.41;
-  box(s1 - 0.02, s2 + 0.02, SY - 0.045, SY, 0.43, 0.77);
-  for (const u of [s1, s2 - 0.06]) {
-    for (const w of [0.45, 0.69]) box(u, u + 0.06, PY, SY - 0.045, w, w + 0.06);
-  }
-  for (const w of [0.455, 0.695]) box(s1 + 0.06, s2 - 0.06, PY + 0.035, PY + 0.095, w, w + 0.045);
-  for (const u of [s1 + 0.008, s2 - 0.053]) box(u, u + 0.045, PY + 0.035, PY + 0.095, 0.51, 0.69);
+  /* ====== Cầu thang 4 bậc trên bục ====== */
+  (
+    [
+      [135, 350, 1142, 5.72],
+      [153, 357, 1075, 5.94],
+      [169, 363, 1013, 6.16],
+      [184, 371, 956, 6.38],
+    ] as [number, number, number, number][]
+  ).forEach(([a, b, sy, z]) => {
+    const x1 = X(a, z);
+    const x2 = X(b, z);
+    const top = Y(sy, z);
+    box(x1, x2, top - 0.036, top, z, z + 0.22);
+    box(x1 + 0.02, x1 + 0.09, PT, top - 0.036, z + 0.02, z + 0.2);
+    box(x2 - 0.075, x2 - 0.012, PT, top - 0.036, z + 0.02, z + 0.2);
+    box(x1 + 0.09, x2 - 0.075, top - 0.1, top - 0.036, z + 0.17, z + 0.2);
+  });
 
-  // TƯỜNG + SÀN ĐỎ (non-metal envMapIntensity = 0 for authentic deep Dark mode)
-  const mottled = (base: string) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 512;
-    const g = c.getContext('2d')!;
-    g.fillStyle = base;
-    g.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 500; i++) {
-      g.fillStyle = `rgba(30,0,0,${0.07 * rnd()})`;
-      g.beginPath();
-      g.arc(rnd() * 512, rnd() * 512, 3 + rnd() * 22, 0, 7);
-      g.fill();
+  /* ====== Hai khung ghế nhỏ trên bục ====== */
+  (
+    [
+      [385, 570, false],
+      [610, 771, true],
+    ] as [number, number, boolean][]
+  ).forEach(([a, b, low]) => {
+    const z = 6.22;
+    const x1 = X(a, z);
+    const x2 = X(b, z);
+    const top = Y(1072, z);
+    box(x1, x2, top - 0.035, top, z, z + 0.28);
+    box(x1 + 0.02, x2 - 0.02, top - 0.11, top - 0.035, z + 0.015, z + 0.04);
+    for (const x of [x1 + 0.02, x2 - 0.075]) {
+      for (const d of [0.02, 0.2]) {
+        box(x, x + 0.055, PT, top - 0.035, z + d, z + d + 0.055);
+      }
     }
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(6, 4);
-    t.anisotropy = maxAniso;
-    return t;
+    if (low) {
+      for (const d of [-0.005, 0.255]) {
+        box(x1, x2, PT + 0.02, PT + 0.11, z + d, z + d + 0.025);
+      }
+    }
+  });
+
+  /* ====== Ba ghế đẩu phía trước ====== */
+  const stools = new THREE.Group();
+  stage.add(stools);
+  const stool = (
+    [ax, az]: [number, number],
+    [bx, bz]: [number, number],
+    d: number,
+    h: number
+  ) => {
+    const g = new THREE.Group();
+    g.position.set(ax, 0, -az);
+    g.rotation.y = Math.atan2(bz - az, bx - ax);
+    stools.add(g);
+    const w = Math.hypot(bx - ax, bz - az);
+    for (let i = 0; i < 4; i++) {
+      box(-0.025, w + 0.025, h - 0.032, h, -0.02 + (i * (d + 0.04)) / 4, -0.02 + ((i + 1) * (d + 0.04)) / 4 - 0.003, g);
+    }
+    for (const z of [0.004, d - 0.026]) {
+      box(0.02, w - 0.02, h - 0.105, h - 0.032, z, z + 0.022, g);
+    }
+    for (const x of [0.004, w - 0.026]) {
+      box(x, x + 0.022, h - 0.105, h - 0.032, 0.026, d - 0.026, g);
+    }
+    for (const x of [0, w - 0.052]) {
+      for (const z of [0, d - 0.052]) {
+        box(x, x + 0.052, 0, h - 0.032, z, z + 0.052, g);
+      }
+    }
+    for (const z of [-0.026, d]) {
+      box(-0.026, w + 0.026, 0.11, 0.2, z, z + 0.026, g);
+    }
+    for (const x of [-0.026, w]) {
+      box(x, x + 0.026, 0.11, 0.2, 0, d, g);
+    }
+  };
+  stool([-0.724, 4.0], [-0.381, 4.21], 0.31, 0.68);
+  stool([0.151, 4.31], [0.486, 4.16], 0.31, 0.68);
+  stool([0.7, 4.33], [1.16, 4.27], 0.32, 0.565);
+
+  /* ====== Phòng: dán ảnh nền bằng phép chiếu từ máy quay chuẩn ====== */
+  const WH = 4.31;
+  const C = [0.73, 10.0];
+  const eb = [-0.88523, -0.46513];
+  const es = [0.46214, -0.88681];
+  const LB = 10.5;
+  const LS = 13;
+  const g2 = (v: number[]) => `vec2(${v[0]}, ${v[1]})`;
+
+  const photo = new THREE.TextureLoader().load(sw001StudioBackground);
+  photo.colorSpace = THREE.SRGBColorSpace;
+  photo.wrapS = photo.wrapT = THREE.MirroredRepeatWrapping;
+  photo.minFilter = THREE.LinearFilter;
+  photo.generateMipmaps = false;
+  photo.anisotropy = maxAniso;
+
+  const ROOM_COMMON = /* glsl */ `
+    uniform sampler2D uBgMap;
+    varying vec3 vRoomWorldPos;
+    const vec2 ROOM_C = ${g2(C)};
+    const vec2 ROOM_EB = ${g2(eb)};
+    const vec2 ROOM_ES = ${g2(es)};
+    float roomPP(float x, float a, float b) {
+      float s = b - a;
+      return a + s - abs(mod(x - a, 2.0 * s) - s);
+    }
+    vec3 roomTex(vec2 q, float h) {
+      vec2 p = vec2(
+        ${ref.cx}. + ${ref.f}. * q.x / q.y,
+        ${ref.cy}. - ${ref.f}. * (h - ${ref.camH}) / q.y
+      );
+      return texture2D(uBgMap, vec2(p.x / ${ref.w}. , 1.0 - p.y / ${ref.h}.)).rgb;
+    }
+    vec3 roomWall(vec2 q, float wy) {
+      return roomTex(q, roomPP(wy, 0.07, min(${ref.camH} + ${ref.cy - 8}. * q.y / ${ref.f}., 4.2)));
+    }
+  `;
+
+  const roomBody = (kind: 'back' | 'side' | 'floor' | 'ceil') => {
+    if (kind === 'back') {
+      return /* glsl */ `
+        float a = dot(P - ROOM_C, ROOM_EB);
+        c = mix(
+          roomWall(ROOM_C + ROOM_EB * roomPP(a, 0.07, 3.45), vRoomWorldPos.y),
+          roomWall(ROOM_C + ROOM_EB * roomPP(a + 0.8, 0.3, 2.8), vRoomWorldPos.y),
+          smoothstep(3.45, 3.9, a)
+        );
+      `;
+    }
+    if (kind === 'side') {
+      return /* glsl */ `
+        float a = dot(P - ROOM_C, ROOM_ES);
+        float u = roomPP(a, 0.07, 2.92);
+        c = roomWall(ROOM_C + ROOM_ES * u, vRoomWorldPos.y);
+      `;
+    }
+    if (kind === 'floor') {
+      return /* glsl */ `
+        float a = dot(P - ROOM_C, ROOM_EB);
+        float b = dot(P - ROOM_C, ROOM_ES);
+        vec2 q = ROOM_C + ROOM_EB * max(a, 0.07) + ROOM_ES * max(b, 0.07);
+        float k = smoothstep(0.0, 0.35, min(q.y - 3.14, 0.282 * q.y - abs(q.x)));
+        vec3 patch_ = roomTex(vec2(roomPP(q.x, -0.8, 0.8), roomPP(q.y, 3.16, 6.4)), 0.0);
+        c = mix(patch_, roomTex(vec2(q.x, max(q.y, 3.14)), 0.0), k);
+      `;
+    }
+    return /* glsl */ `
+      c = texture2D(
+        uBgMap,
+        vec2(${(480 / ref.w).toFixed(4)}, ${(1 - 24 / ref.h).toFixed(4)})
+      ).rgb;
+    `;
   };
 
-  const wall = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 10),
-    new THREE.MeshStandardMaterial({
-      color: '#73040b',
-      roughness: 0.94,
-      metalness: 0.0,
-      envMapIntensity: 0,
-    })
-  );
-  wall.position.set(0, 4.9, RED_STUDIO_WALL_Z);
-  wall.receiveShadow = true;
-  stage.add(wall);
-
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 12),
-    new THREE.MeshStandardMaterial({
-      map: mottled('#a5090f'),
-      roughness: 0.72,
-      metalness: 0.04,
-      envMapIntensity: 0,
-    })
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, 0, RED_STUDIO_WALL_Z + 6.0);
-  floor.receiveShadow = true;
-  stage.add(floor);
-
-  const rug = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.9, 1.05),
-    new THREE.MeshStandardMaterial({
-      color: '#5c0a0c',
-      roughness: 0.95,
-      metalness: 0,
-      envMapIntensity: 0,
-    })
-  );
-  rug.rotation.x = -Math.PI / 2;
-  rug.position.set(0, 0.0025, 0.78);
-  rug.receiveShadow = true;
-  rug.visible = false;
-  stage.add(rug);
-
-  // CÁNH HOA
-  const petals = new THREE.Group();
-  stage.add(petals);
-  {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, -0.022);
-    shape.bezierCurveTo(0.028, -0.014, 0.024, 0.022, 0.004, 0.02);
-    shape.lineTo(0, 0.014);
-    shape.lineTo(-0.004, 0.02);
-    shape.bezierCurveTo(-0.024, 0.022, -0.028, -0.014, 0, -0.022);
-    const geo = new THREE.ShapeGeometry(shape, 5);
-    geo.rotateX(-Math.PI / 2);
+  const createRoomMaterial = (kind: 'back' | 'side' | 'floor' | 'ceil') => {
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.75,
+      roughness: 0.93,
       metalness: 0,
       envMapIntensity: 0,
       side: THREE.DoubleSide,
     });
-    const spots: [number, number, number][] = [];
-    const area = (n: number, u1: number, u2: number, w1: number, w2: number, y: number) => {
-      for (let i = 0; i < n; i++) {
-        spots.push([u1 + rnd() * (u2 - u1), y, w1 + rnd() * (w2 - w1)]);
-      }
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uBgMap = { value: photo };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRoomWorldPos;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvRoomWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${ROOM_COMMON}`)
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
+            {
+              vec2 P = vec2(vRoomWorldPos.x, -vRoomWorldPos.z);
+              vec3 c = vec3(0.0);
+              ${roomBody(kind)}
+              diffuseColor.rgb = c * diffuseColor.rgb;
+            }
+          `
+        );
     };
-    const blob = (n: number, cu: number, cw: number, ru: number, rw: number, y: number) => {
-      for (let i = 0; i < n; i++) {
-        const a = rnd() * 7;
-        const r = rnd();
-        spots.push([cu + Math.cos(a) * r * ru, y, cw + Math.sin(a) * r * rw]);
-      }
-    };
-    area(330, -1.7, 1.8, -1.0, -0.1, 0.004);
-    area(170, -1.7, 1.8, 0.42, 1.7, 0.004);
-    blob(230, -0.15, -0.3, 0.75, 0.28, 0.006);
-    area(45, U(270, 1200, 0.02), sJ, 0.03, 0.24, STEP + 0.003);
-    area(140, pL + 0.03, pR - 0.05, 0.23, 1.03, PY + 0.003);
-    blob(120, U(600, 720, 0.65), 0.62, 0.42, 0.3, PY + 0.005);
-    area(90, tL + 0.03, tR - 0.02, 0.37, 0.9, TY + 0.003);
+    mat.customProgramCacheKey = () => `red-sw001-room-${kind}`;
+    return mat;
+  };
 
-    const im = new THREE.InstancedMesh(geo, mat, spots.length);
-    const o = new THREE.Object3D();
-    const col = new THREE.Color();
-    const tones = ['#c92ad6', '#df3bea', '#a81fc8', '#e858f2', '#8f1bb8'];
-    spots.forEach(([u, y, w], i) => {
-      o.position.set(u, y + rnd() * 0.004, -w);
-      o.rotation.set((rnd() - 0.5) * 0.25, rnd() * 7, (rnd() - 0.5) * 0.25);
-      o.scale.setScalar(0.7 + rnd() * 0.55);
-      o.updateMatrix();
-      im.setMatrixAt(i, o.matrix);
-      im.setColorAt(i, col.set(tones[Math.floor(rnd() * tones.length)]));
-    });
-    im.receiveShadow = true;
-    im.computeBoundingSphere();
-    petals.add(im);
-  }
+  const quad = (pts: [number, number, number][], mat: THREE.Material) => {
+    const g = new THREE.BufferGeometry();
+    const v = [0, 1, 2, 0, 2, 3].flatMap((i) => [pts[i][0], pts[i][1], -pts[i][2]]);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    stage.add(m);
+    return m;
+  };
 
-  // MA-NƠ-CANH
-  const dummy = new THREE.Group();
-  dummy.visible = false;
-  stage.add(dummy);
+  const at = (a: number, b: number): [number, number] => [
+    C[0] + eb[0] * a + es[0] * b,
+    C[1] + eb[1] * a + es[1] * b,
+  ];
+  const K = at(0, 0);
+  const A = at(LB, 0);
+  const B = at(0, LS);
+  const D = at(LB, LS);
+  const mBack = createRoomMaterial('back');
+  const mSide = createRoomMaterial('side');
+  const mFloor = createRoomMaterial('floor');
+  const mCeil = createRoomMaterial('ceil');
+  const wallQ = (p: [number, number], q: [number, number], m: THREE.Material) =>
+    quad(
+      [
+        [p[0], 0, p[1]],
+        [q[0], 0, q[1]],
+        [q[0], WH, q[1]],
+        [p[0], WH, p[1]],
+      ],
+      m
+    );
+  const flatQ = (y: number, m: THREE.Material) =>
+    quad(
+      [
+        [A[0], y, A[1]],
+        [K[0], y, K[1]],
+        [B[0], y, B[1]],
+        [D[0], y, D[1]],
+      ],
+      m
+    );
+
+  const wall = wallQ(A, K, mBack);
+  wallQ(K, B, mSide);
+  wallQ(A, D, mSide);
+  const floor = flatQ(0, mFloor);
+  flatQ(WH, mCeil);
+
+  /* ====== Hanging spot fixture over the stage (HTML model, hidden by "tàn hình") ====== */
+  const htmlSpotModel = new THREE.Group();
+  stage.add(htmlSpotModel);
+  let htmlSpot: RedHtmlSpot;
   {
-    const w = 0.62;
-    const u = U(112, 450, w);
-    const top = Y(105, 166, w);
-    const hem = Y(105, 432, w);
-    const H = top - hem;
-    const cloth = new THREE.MeshStandardMaterial({
-      color: '#161314',
-      roughness: 0.9,
-      metalness: 0,
-      envMapIntensity: 0,
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, -z);
+    const UP = new THREE.Vector3(0, 1, 0);
+    const black = new THREE.MeshStandardMaterial({
+      color: '#17171a',
+      roughness: 0.4,
+      metalness: 0.55,
     });
-    const skin = new THREE.MeshStandardMaterial({
-      color: '#d9c7b4',
-      roughness: 0.7,
-      metalness: 0,
-      envMapIntensity: 0,
-    });
-    const metal = new THREE.MeshStandardMaterial({
-      color: '#8d857c',
-      roughness: 0.35,
-      metalness: 0.85,
-      envMapIntensity: 0.9,
-    });
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+    const part = (
+      parent: THREE.Object3D,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material = black
+    ) => {
       const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      dummy.add(m);
+      parent.add(m);
       return m;
     };
-    add(new THREE.CylinderGeometry(0.13, 0.14, 0.025, 32), metal, u, TY + 0.013, -w);
-    add(new THREE.CylinderGeometry(0.012, 0.012, hem - TY + 0.1, 12), metal, u, (hem + 0.1 + TY) / 2, -w);
-    const prof = [
-      [0, 0],
-      [0.175, 0],
-      [0.15, 0.22],
-      [0.165, 0.42],
-      [0.19, 0.6],
-      [0.17, 0.66],
-      [0.055, 0.73],
-      [0, 0.73],
-    ].map(([r, k]) => new THREE.Vector2(r, (k * H) / 0.86));
-    add(new THREE.LatheGeometry(prof, 32), cloth, u, hem, -w).scale.z = 0.6;
-    add(new THREE.CylinderGeometry(0.037, 0.05, H * 0.17, 20), skin, u, top - H * 0.085, -w);
+    const rod = (a: THREE.Vector3, b: THREE.Vector3, r: number) => {
+      const d = b.clone().sub(a);
+      const m = part(htmlSpotModel, new THREE.CylinderGeometry(r, r, d.length(), 16));
+      m.position.copy(a).addScaledVector(d, 0.5);
+      m.quaternion.setFromUnitVectors(UP, d.normalize());
+    };
+    const P = V(0, 3.3, 5.9);
+    const T = V(0, 0.9, 6.1);
+    rod(V(-0.55, 3.5, 5.9), V(0.55, 3.5, 5.9), 0.025);
+    for (const x of [-0.5, 0.5]) rod(V(x, 3.5, 5.9), V(x, WH, 5.9), 0.006);
+    rod(V(0, 3.38, 5.9), V(0, 3.5, 5.9), 0.016);
+    const htmlSpotHead = new THREE.Group();
+    htmlSpotHead.position.copy(P);
+    htmlSpotModel.add(htmlSpotHead);
+    htmlSpotHead.lookAt(T);
+    part(
+      htmlSpotHead,
+      new THREE.CylinderGeometry(0.11, 0.085, 0.22, 32).rotateX(Math.PI / 2)
+    ).position.z = -0.02;
+    const lensMat = new THREE.MeshBasicMaterial({ color: '#fff8ea' });
+    part(htmlSpotHead, new THREE.CircleGeometry(0.096, 32), lensMat).position.z = 0.092;
     for (const s of [-1, 1]) {
-      const arm = add(new THREE.CylinderGeometry(0.045, 0.032, H * 0.68, 14), cloth, u + s * 0.2, hem + H * 0.39, -w);
-      arm.rotation.z = s * 0.11;
+      const a = part(htmlSpotHead, new THREE.BoxGeometry(0.16, 0.008, 0.1));
+      a.position.set(0, s * 0.125, 0.13);
+      a.rotation.x = -s * 0.45;
+      const b = part(htmlSpotHead, new THREE.BoxGeometry(0.008, 0.16, 0.1));
+      b.position.set(s * 0.125, 0, 0.13);
+      b.rotation.y = s * 0.45;
     }
-    const v = new THREE.Shape();
-    v.moveTo(-0.04, 0);
-    v.lineTo(0.04, 0);
-    v.lineTo(0, -0.18);
-    v.closePath();
-    add(new THREE.ShapeGeometry(v), skin, u, top - H * 0.16, -w + 0.118);
+
+    const dir = T.clone().sub(P);
+    const beamLen = dir.length() * 1.05;
+    dir.normalize();
+
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = glowCanvas.height = 128;
+    const gg = glowCanvas.getContext('2d')!;
+    const gr = gg.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.12, 'rgba(255,246,230,.62)');
+    gr.addColorStop(0.35, 'rgba(255,235,205,.18)');
+    gr.addColorStop(0.7, 'rgba(255,225,190,.035)');
+    gr.addColorStop(1, 'rgba(255,220,180,0)');
+    gg.fillStyle = gr;
+    gg.fillRect(0, 0, 128, 128);
+    const glowMat = new THREE.SpriteMaterial({
+      map: new THREE.CanvasTexture(glowCanvas),
+      color: '#fff0dc',
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const spotGlow = new THREE.Sprite(glowMat);
+    spotGlow.position.copy(P).addScaledVector(dir, 0.12);
+    spotGlow.scale.setScalar(0.52);
+    stage.add(spotGlow);
+
+    const beamGeo = new THREE.CylinderGeometry(
+      0.09,
+      beamLen * Math.tan(0.5) * 0.75,
+      beamLen,
+      96,
+      1,
+      true
+    );
+    const beamMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color('#fff0dc') },
+        uOpacity: { value: 0.1 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          vUv = uv;
+          vec4 m = modelViewMatrix * vec4(position, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-m.xyz);
+          gl_Position = projectionMatrix * m;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          float axial = clamp(1.0 - vUv.y, 0.0, 1.0);
+          float facing = clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
+          float edge = pow(facing, 2.6);
+          float nearFade = smoothstep(0.0, 0.2, axial);
+          float farFade = pow(clamp(1.0 - axial, 0.0, 1.0), 1.45)
+            * (1.0 - smoothstep(0.68, 1.0, axial));
+          float alpha = clamp(edge * nearFade * farFade * uOpacity, 0.0, 0.15);
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.copy(P).addScaledVector(dir, beamLen / 2 + 0.08);
+    beam.quaternion.setFromUnitVectors(UP, dir.clone().negate());
+    stage.add(beam);
+
+    htmlSpot = { model: htmlSpotModel, beam, beamMat, glow: spotGlow, glowMat, lensMat };
   }
+
+  // The HTML studio has no extra props; keep empty placeholders so the Red
+  // lighting manager/UI interface stays stable.
+  const petals = new THREE.Group();
+  petals.visible = false;
+  const rug = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.01, 0.01),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  rug.visible = false;
+  const dummy = new THREE.Group();
+  dummy.visible = false;
+  root.add(petals, rug, dummy);
 
   return {
     root,
@@ -617,8 +760,9 @@ export function buildRedLivestreamStudioScene(options: {
     dummy,
     wall,
     floor,
-    tableTopY: TY,
-    platformTopY: PY,
-    stepY: STEP,
+    htmlSpot,
+    tableTopY: Y(1462, 5.72),
+    platformTopY: PT,
+    stepY: ST,
   };
 }

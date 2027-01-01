@@ -148,7 +148,8 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       leftBeam: { intensity: 2.2, color: '#ff3344' },
     },
     backdrop: {
-      color: '#d20a16',
+      // Default overhead cone: warm orange (matches the reference HTML spotlight beam).
+      color: '#ff8a3c',
       powerLumens: 170,
       angleDeg: 40,
       penumbra: 0.68,

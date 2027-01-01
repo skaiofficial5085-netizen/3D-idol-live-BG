@@ -10,7 +10,11 @@ import {
 } from '../types';
 import { AUDIO_LIGHT_IDS, createDefaultAudioProfile } from '../audio/audioPresets';
 import { createSoftGlowTexture } from './proceduralTextures';
-import { RED_STUDIO_WALL_Z, RedStudioSceneComponents } from './RedStudioScene';
+import {
+  RED_STUDIO_LIGHT_RIG_POSITION,
+  RED_STUDIO_WALL_Z,
+  RedStudioSceneComponents,
+} from './RedStudioScene';
 import {
   computeRedAutoContrastConeDrive,
   getRedLookPreset,
@@ -129,12 +133,14 @@ const RED_VOLUMETRIC_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vViewDir;
 
   void main() {
-    float axial = 1.0 - vUv.y;
-    float edgeSoftness = pow(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1.65);
-    float nearFade = smoothstep(0.0, 0.08, axial);
-    float farFade = pow(clamp(1.0 - axial, 0.0, 1.0), 1.35) * smoothstep(1.0, 0.72, axial);
-    float shimmer = 0.92 + 0.08 * sin(axial * 10.0 - uTime * 1.15 + uPhase * 3.0);
-    float alpha = clamp(edgeSoftness * nearFade * farFade * shimmer * uOpacity, 0.0, 0.16);
+    float axial = clamp(1.0 - vUv.y, 0.0, 1.0);
+    float facing = clamp(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 0.0, 1.0);
+    float edgeSoftness = pow(facing, 3.1);
+    float nearFade = smoothstep(0.0, 0.22, axial);
+    float farFade = pow(clamp(1.0 - axial, 0.0, 1.0), 1.9)
+      * (1.0 - smoothstep(0.66, 1.0, axial));
+    float shimmer = 0.988 + 0.012 * sin(axial * 4.5 - uTime * 0.5 + uPhase * 3.0);
+    float alpha = clamp(edgeSoftness * nearFade * farFade * shimmer * uOpacity, 0.0, 0.12);
     gl_FragColor = vec4(uColor, alpha);
   }
 `;
@@ -180,8 +186,10 @@ interface RedPhysicalFixture {
   basePenumbra: number;
   startIntensity: number;
   targetIntensity: number;
+  smoothIntensity: number;
   startColor: THREE.Color;
   targetColor: THREE.Color;
+  smoothColor: THREE.Color;
   phase: number;
 }
 
@@ -191,6 +199,9 @@ export class RedLightingManager {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly fog: THREE.FogExp2;
   private readonly components: RedStudioSceneComponents;
+  private readonly htmlSpot: RedStudioSceneComponents['htmlSpot'] | null;
+  private htmlSpotBeamOpacity = 0;
+  private htmlSpotGlowOpacity = 0;
   private readonly lightRig = new THREE.Group();
   private readonly glowTexture: THREE.CanvasTexture;
   private readonly sharedConeGeo: THREE.ConeGeometry;
@@ -234,6 +245,7 @@ export class RedLightingManager {
   private readonly amberRimColor = new THREE.Color(HARD_AMBER_RIM_HEX);
   private readonly amberRimHighlight = new THREE.Color(HARD_AMBER_HIGHLIGHT_HEX);
   private readonly scratchVec = new THREE.Vector3();
+  private readonly whiteScratch = new THREE.Color(0xffffff);
 
   private startAmbient = 0.65;
   private targetAmbient = 0.65;
@@ -411,6 +423,14 @@ export class RedLightingManager {
     this.renderer = renderer;
     this.fog = fog;
     this.components = components;
+    this.htmlSpot = components.htmlSpot ?? null;
+    if (this.htmlSpot) {
+      // The overhead lamp body is always invisible ("tàng hình model đèn đỉnh"),
+      // only its soft beam / glow / lens light remain on stage.
+      this.htmlSpot.model.visible = false;
+      this.htmlSpot.beam.visible = false;
+      this.htmlSpot.glow.visible = false;
+    }
     const initialLook = getRedLookPreset('highKeyCrimson');
 
     this.glowTexture = createSoftGlowTexture();
@@ -419,6 +439,13 @@ export class RedLightingManager {
     this.sharedConeGeo.translate(0, -0.5, 0);
     this.sharedConeGeo.rotateX(-Math.PI / 2);
 
+    // Align the lighting rig with the HTML studio stage (platform sits around
+    // z = -5.6..-6.75, back wall around z = -10 after the room projection).
+    this.lightRig.position.set(
+      RED_STUDIO_LIGHT_RIG_POSITION.x,
+      RED_STUDIO_LIGHT_RIG_POSITION.y,
+      RED_STUDIO_LIGHT_RIG_POSITION.z
+    );
     this.stage.add(this.lightRig);
 
     // Group 5: Ambient / Hemisphere (controls Open High-Key vs Deep Void Solo contrast)
@@ -447,8 +474,8 @@ export class RedLightingManager {
       far: 12,
     });
     this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.012;
-    this.keyLight.shadow.radius = 4;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.radius = 8;
     this.lightRig.add(this.ambientLight, this.hemiLight, this.keyLight, this.keyLight.target);
 
     // Group 1/5 Soft Fill & Overhead Support Fixtures
@@ -460,7 +487,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.warmSpot.color,
       intensity: initialLook.fixtures.warmSpot.intensity,
       angle: Math.PI / 5.5,
-      penumbra: 0.85,
+      penumbra: 0.94,
       isSoftbox: false,
       phase: 0.2,
     });
@@ -473,7 +500,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.fill.color,
       intensity: initialLook.fixtures.fill.intensity,
       angle: Math.PI / 4.2,
-      penumbra: 0.9,
+      penumbra: 0.97,
       isSoftbox: true,
       phase: 1.4,
     });
@@ -486,13 +513,13 @@ export class RedLightingManager {
       color: initialLook.fixtures.top.color,
       intensity: initialLook.fixtures.top.intensity,
       angle: Math.PI / 4.8,
-      penumbra: 0.82,
+      penumbra: 0.96,
       isSoftbox: true,
       phase: 2.3,
     });
     // Center-dancer top spot: tight overhead pool on the centre mark in front of
     // the platform (clear of the table geometry), like a follow-spot from the rig.
-    // It is only enabled when the overall intensity is at "Bóng tối" (dark).
+    // Always adjustable, at every overall intensity level.
     this.createFixture({
       id: 'centerSpot',
       audioId: 'top',
@@ -501,7 +528,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.centerSpot.color,
       intensity: initialLook.fixtures.centerSpot.intensity,
       angle: Math.PI / 11.5,
-      penumbra: 0.4,
+      penumbra: 0.62,
       isSoftbox: false,
       phase: 5.4,
     });
@@ -517,7 +544,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.rimL.color,
       intensity: initialLook.fixtures.rimL.intensity,
       angle: Math.PI / 6.2,
-      penumbra: 0.38,
+      penumbra: 0.52,
       isSoftbox: false,
       phase: 3.1,
     });
@@ -530,7 +557,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.rimR.color,
       intensity: initialLook.fixtures.rimR.intensity,
       angle: Math.PI / 6.2,
-      penumbra: 0.38,
+      penumbra: 0.52,
       isSoftbox: false,
       phase: 4.5,
     });
@@ -546,7 +573,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.corner.color,
       intensity: initialLook.fixtures.corner.intensity,
       angle: Math.PI / 4.8,
-      penumbra: 0.72,
+      penumbra: 0.9,
       isSoftbox: false,
       phase: 0.9,
     });
@@ -558,7 +585,7 @@ export class RedLightingManager {
       color: initialLook.fixtures.woodAccent.color,
       intensity: initialLook.fixtures.woodAccent.intensity,
       angle: Math.PI / 4.2,
-      penumbra: 0.78,
+      penumbra: 0.92,
       isSoftbox: false,
       phase: 2.8,
     });
@@ -573,7 +600,7 @@ export class RedLightingManager {
       color: initialLook.backdrop.color,
       intensity: initialLook.fixtures.leftBeam.intensity,
       angle: Math.PI / 6,
-      penumbra: 0.5,
+      penumbra: 0.64,
       isSoftbox: false,
       phase: 1.15,
     });
@@ -794,8 +821,10 @@ export class RedLightingManager {
       basePenumbra: config.penumbra,
       startIntensity: config.intensity,
       targetIntensity: config.intensity,
+      smoothIntensity: config.intensity,
       startColor: new THREE.Color(config.color),
       targetColor: new THREE.Color(config.color),
+      smoothColor: new THREE.Color(config.color),
       phase: config.phase,
     });
   }
@@ -934,7 +963,7 @@ export class RedLightingManager {
       warmSpot: state.lanternLightOn,
       fill: state.fillLightOn,
       top: state.topLightOn,
-      centerSpot: state.redCenterSpotOn !== false && level === 'dark',
+      centerSpot: state.redCenterSpotOn !== false,
       rimL: state.rimLightOn,
       rimR: state.rimLightOn,
       corner: state.leftCornerLightOn,
@@ -1990,6 +2019,16 @@ export class RedLightingManager {
         }
       }
 
+      // Low-pass filter intensity/color so every cue, transition and audio pulse
+      // lands as a silky, continuous fade instead of a stepped jump.
+      const smoothDt = Math.max(0, deltaSeconds);
+      f.smoothIntensity = THREE.MathUtils.damp(f.smoothIntensity, f.spot.intensity, 7.5, smoothDt);
+      if (smoothDt > 0) {
+        f.smoothColor.lerp(f.spot.color, 1 - Math.exp(-7.5 * smoothDt));
+      }
+      f.spot.intensity = f.smoothIntensity;
+      f.spot.color.copy(f.smoothColor);
+
       f.group.lookAt(f.targetObj.position);
       const isLit = f.spot.intensity > 0.004;
       f.spot.visible = isLit;
@@ -2033,6 +2072,39 @@ export class RedLightingManager {
       const coneLen = Math.min(4.8, f.group.position.distanceTo(f.targetObj.position) * 1.1);
       const coneRad = Math.tan(f.spot.angle) * coneLen * (0.68 + trailBlur * 0.18);
       f.coneMesh.scale.set(coneRad, coneRad, coneLen);
+    }
+
+    // The beam is tied to the centre overhead spot; fade it smoothly in/out.
+    if (this.htmlSpot) {
+      const centerFixture = this.fixtures.find((f) => f.id === 'centerSpot');
+      const centerLit =
+        !!centerFixture && centerFixture.spot.visible && centerFixture.spot.intensity > 0.004;
+      const centerNorm = centerFixture
+        ? THREE.MathUtils.clamp(centerFixture.spot.intensity / 3.2, 0, 1)
+        : 0;
+      const dt = Math.max(0, deltaSeconds);
+      const targetBeamOpacity = centerLit ? 0.045 + centerNorm * 0.095 : 0;
+      const targetGlowOpacity = centerLit ? 0.4 + centerNorm * 0.32 : 0;
+      this.htmlSpotBeamOpacity = THREE.MathUtils.damp(
+        this.htmlSpotBeamOpacity,
+        targetBeamOpacity,
+        4.5,
+        dt
+      );
+      this.htmlSpotGlowOpacity = THREE.MathUtils.damp(
+        this.htmlSpotGlowOpacity,
+        targetGlowOpacity,
+        5.5,
+        dt
+      );
+      const spotColor = centerFixture ? centerFixture.spot.color : this.backdropSpot.color;
+      this.htmlSpot.beamMat.uniforms.uColor.value.copy(spotColor);
+      this.htmlSpot.beamMat.uniforms.uOpacity.value = this.htmlSpotBeamOpacity;
+      this.htmlSpot.beam.visible = this.htmlSpotBeamOpacity > 0.003;
+      this.htmlSpot.glowMat.color.copy(spotColor);
+      this.htmlSpot.glowMat.opacity = this.htmlSpotGlowOpacity;
+      this.htmlSpot.glow.visible = this.htmlSpotGlowOpacity > 0.004;
+      this.htmlSpot.lensMat.color.copy(spotColor).lerp(this.whiteScratch, 0.55);
     }
 
     // 4. Group 3 — Overhead Tight Backdrop Cone Spot over S-WORLD 001 (Progressive Lift + Slow Bass 1/d²)

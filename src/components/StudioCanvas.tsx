@@ -49,25 +49,26 @@ const RED_COLOR_GRADE_SHADER = {
       c = mix(c, sCurve, 0.55);
 
       // Push saturation so crimson walls, magenta petals and red wood pop.
+      // Kept moderate so the rust-brown studio backdrop keeps its texture.
       float luma = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(vec3(luma), c, 1.36);
+      c = mix(vec3(luma), c, 1.24);
 
       // Selective red/magenta richness: strengthen warm dominant colours while
       // keeping magenta petals vivid (high red + high blue, low green).
       float redDom = clamp((c.r - max(c.g, c.b)) * 2.1, 0.0, 1.0);
       float magentaDom = clamp((min(c.r, c.b) - c.g) * 2.2, 0.0, 1.0);
-      c.r = c.r * (1.0 + 0.12 * redDom);
-      c.g = c.g * (1.0 - 0.08 * redDom);
-      c.b = c.b * (1.0 + 0.04 * redDom);
+      c.r = c.r * (1.0 + 0.08 * redDom);
+      c.g = c.g * (1.0 - 0.05 * redDom);
+      c.b = c.b * (1.0 + 0.03 * redDom);
 
       // Crimson split-tone: warm mid-tones toward electric red/orange, keep
       // magenta petals purple and protect bright skin/whites as warm cream.
       float tonedLuma = dot(c, vec3(0.299, 0.587, 0.114));
       float highMask = smoothstep(0.76, 1.0, tonedLuma);
       vec3 crimsonMid = vec3(
-        c.r * 1.04 + 0.010,
-        c.g * 0.80 + 0.003,
-        c.b * mix(0.70, 1.06, magentaDom)
+        c.r * 1.03 + 0.008,
+        c.g * 0.87 + 0.003,
+        c.b * mix(0.82, 1.05, magentaDom)
       );
       vec3 creamHigh = vec3(c.r * 1.03 + 0.005, c.g * 0.98 + 0.002, c.b * 0.93);
       c = mix(crimsonMid, creamHigh, highMask * 0.56);
@@ -286,9 +287,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           Math.max(2, Math.round(initialWidth * 0.5)),
           Math.max(2, Math.round(initialHeight * 0.5))
         ),
-        isRedStudio ? 0.055 : 0.045,
-        isRedStudio ? 0.42 : 0.35,
-        isRedStudio ? 2.05 : 2.25
+        isRedStudio ? 0.05 : 0.045,
+        isRedStudio ? 0.62 : 0.35,
+        isRedStudio ? 2.15 : 2.25
       );
       outputPass = new OutputPass();
 

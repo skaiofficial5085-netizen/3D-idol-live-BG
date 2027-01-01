@@ -97,7 +97,7 @@ const RED_FIXTURE_ROWS: RedFixtureRowConfig[] = [
   { id: 'warmSpot', label: 'Rọi ấm nền', subtitle: 'Warm Spot gốc', toggleKey: 'lanternLightOn', icon: Flame },
   { id: 'fill', label: 'Đèn Fill', subtitle: 'Softbox phải', toggleKey: 'fillLightOn', icon: SunDim },
   { id: 'top', label: 'Đỉnh mềm', subtitle: 'Overhead Soft', toggleKey: 'topLightOn', icon: Lightbulb },
-  { id: 'centerSpot', label: 'Đỉnh rọi giữa', subtitle: 'Center Dancer · chỉ ở Bóng tối', toggleKey: 'redCenterSpotOn', icon: Focus },
+  { id: 'centerSpot', label: 'Đỉnh rọi giữa', subtitle: 'Center Dancer · chỉnh mọi lúc', toggleKey: 'redCenterSpotOn', icon: Focus },
   { id: 'rimL', label: 'Viền trái', subtitle: 'Amber Rim L', toggleKey: 'rimLightOn', icon: Lamp },
   { id: 'rimR', label: 'Viền phải', subtitle: 'Amber Rim R', toggleKey: 'rimLightOn', icon: Lamp },
   { id: 'corner', label: 'Quét sàn trái', subtitle: 'Bàn & cánh hoa', toggleKey: 'leftCornerLightOn', icon: LayoutGrid },
@@ -106,6 +106,7 @@ const RED_FIXTURE_ROWS: RedFixtureRowConfig[] = [
 ];
 
 const RED_CONE_GELS = [
+  { label: 'Cam nón', color: '#ff8a3c' },
   { label: 'Đỏ S-WORLD', color: '#d20a16' },
   { label: 'Đỏ rực', color: '#ff192b' },
   { label: 'Xanh cone', color: '#3b5dff' },
@@ -138,15 +139,24 @@ const QUICK_TOGGLES: {
   { key: 'redCinematicFx', label: 'Cinematic FX', desc: 'Vignette + film grain', icon: Clapperboard },
   { key: 'lightBeamsOn', label: 'Tia sáng', desc: 'Volumetric beams', icon: SlidersHorizontal },
   { key: 'shadowsEnabled', label: 'Bóng đổ', desc: 'Đổ bóng thời gian thực', icon: Sun },
-  { key: 'redCenterSpotOn', label: 'Đỉnh rọi giữa', desc: 'Kích hoạt ở Bóng tối', icon: Focus },
+  { key: 'redCenterSpotOn', label: 'Đỉnh rọi giữa', desc: 'Đèn rọi đỉnh trung tâm', icon: Focus },
 ];
 
+function getActiveConeColor(state: LuxuryStudioState): string {
+  const presetId = state.redLook === 'auto' ? 'highKeyCrimson' : state.redLook;
+  return state.redLook === 'auto' && !state.redConeManual
+    ? getRedLookPreset(presetId).backdrop.color
+    : state.backdropColor;
+}
+
 function getPresetFixtureColor(state: LuxuryStudioState, id: RedFixtureId): string {
+  if (id === 'leftBeam') return getActiveConeColor(state);
   const presetId = state.redLook === 'auto' ? 'highKeyCrimson' : state.redLook;
   return getRedLookPreset(presetId).fixtures[id].color;
 }
 
 export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ state, onChange }) => {
+  const activeConeColor = getActiveConeColor(state);
   const applyLook = (lookId: RedLookId) => {
     onChange((prev) => {
       if (!isRedLookPresetId(lookId)) {
@@ -183,9 +193,30 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
     onChange((prev) => ({
       ...prev,
       ...changes,
+      backdropColor: changes.backdropColor ?? getActiveConeColor(prev),
       redConeManual: true,
       autoCycleOn: false,
     }));
+  };
+
+  const toggleConeManual = () => {
+    onChange((prev) => {
+      if (prev.redConeManual) {
+        return { ...prev, redConeManual: false, autoCycleOn: false };
+      }
+      const presetId = prev.redLook === 'auto' ? 'highKeyCrimson' : prev.redLook;
+      const look = getRedLookPreset(presetId);
+      return {
+        ...prev,
+        redConeManual: true,
+        autoCycleOn: false,
+        backdropColor: getActiveConeColor(prev),
+        backdropPowerLumens: look.backdrop.powerLumens,
+        backdropBeamAngle: (look.backdrop.angleDeg * Math.PI) / 180,
+        backdropPenumbra: look.backdrop.penumbra,
+        backdropDistance: look.backdrop.distance,
+      };
+    });
   };
 
   const updateTrim = (
@@ -274,8 +305,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
         {QUICK_TOGGLES.map((item) => {
           const Icon = item.icon;
           const active = Boolean(state[item.key]);
-          const isCenter = item.key === 'redCenterSpotOn';
-          const effectiveActive = isCenter ? active && state.level === 'dark' : active;
+          const effectiveActive = active;
           return (
             <button
               key={item.key}
@@ -302,7 +332,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                         : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
-                  {isCenter && active && state.level !== 'dark' ? `Chờ ${LEVEL_LABEL.dark}` : item.desc}
+                  {item.desc}
                 </span>
               </span>
             </button>
@@ -410,9 +440,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
           <button
             type="button"
             aria-pressed={!state.redConeManual}
-            onClick={() =>
-              onChange((prev) => ({ ...prev, redConeManual: !prev.redConeManual, autoCycleOn: false }))
-            }
+            onClick={toggleConeManual}
             className={`cursor-pointer rounded-lg px-2 py-1 text-[10px] font-bold transition-all active:scale-[0.98] ${
               !state.redConeManual
                 ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
@@ -432,7 +460,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
 
         <div className="flex flex-wrap items-center gap-1.5">
           {RED_CONE_GELS.map((gel) => {
-            const selected = state.backdropColor.toLowerCase() === gel.color;
+            const selected = activeConeColor.toLowerCase() === gel.color;
             return (
               <button
                 key={gel.color}
@@ -454,7 +482,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
             <Palette className="h-3 w-3" />
             <input
               type="color"
-              value={state.backdropColor}
+              value={activeConeColor}
               aria-label="Màu tùy chỉnh nón sáng"
               onChange={(event) => updateCone({ backdropColor: event.target.value })}
               className="h-6 w-7 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5 dark:border-slate-600 dark:bg-slate-900"
@@ -580,8 +608,8 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
             const Icon = row.icon;
             const enabled = Boolean(state[row.toggleKey]);
             const isCenter = row.id === 'centerSpot';
-            const waitingDark = isCenter && enabled && state.level !== 'dark';
-            const active = enabled && !waitingDark;
+            const active = enabled;
+            const waitingDark = false;
             const gain = state.redFixtureGains[row.id] ?? 1;
             const tint = state.redFixtureTints[row.id];
             const presetColor = getPresetFixtureColor(state, row.id);
@@ -626,14 +654,12 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                               : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-300'
                           }`}
                         >
-                          {waitingDark ? 'Chờ Bóng tối' : 'Dark only'}
+                          {isCenter ? 'Đỉnh' : ''}
                         </span>
                       )}
                     </span>
                     <span className="block truncate text-[9.5px] text-slate-500 dark:text-slate-400">
-                      {waitingDark
-                        ? `Chỉ kích hoạt khi Cường độ tổng = ${LEVEL_LABEL.dark}`
-                        : row.subtitle}
+                      {row.subtitle}
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-1">

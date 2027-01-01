@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Lightbulb,
   Palette,
+  Power,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   RED_COLOR_GRADE_MIN,
   RED_FIXTURE_GAIN_MAX,
   RED_FIXTURE_GAIN_MIN,
+  RED_LEFT_BACKDROP_BEAM,
   RED_LOOK_OPTIONS,
   RED_TRIM_LIMITS,
 } from '../scene/redLightingLooks';
@@ -75,6 +77,7 @@ const RedSlider: React.FC<RedSliderProps> = ({
 );
 
 type RedFixtureToggleKey =
+  | 'redLeftBeamOn'
   | 'lanternLightOn'
   | 'fillLightOn'
   | 'topLightOn'
@@ -103,7 +106,7 @@ const RED_FIXTURE_ROWS: RedFixtureRowConfig[] = [
   { id: 'corner', label: 'Quét sàn trái', subtitle: 'Bàn & cánh hoa', toggleKey: 'leftCornerLightOn', icon: LayoutGrid },
   { id: 'woodAccent', label: 'Tắm sáng gỗ', subtitle: 'Wood Wash', toggleKey: 'columnLightsOn', icon: Layers },
   { id: 'woodRim', label: 'Viền khung gỗ', subtitle: 'Amber edge grazing', toggleKey: 'woodRimOn', icon: Layers },
-  { id: 'leftBeam', label: 'Phông góc trái', subtitle: 'Đèn chéo · theo màu nón', toggleKey: 'backdropLightOn', icon: Lamp },
+  { id: 'leftBeam', label: 'Đèn chéo phông', subtitle: 'Rọi góc trái · độc lập', toggleKey: 'redLeftBeamOn', icon: Lamp },
 ];
 
 const RED_CONE_GELS = [
@@ -123,6 +126,7 @@ const LEVEL_LABEL: Record<LightLevel, string> = {
 
 const QUICK_TOGGLES: {
   key:
+    | 'backdropLightOn'
     | 'redAutoContrast'
     | 'redColorGrade'
     | 'lightBeamsOn'
@@ -131,6 +135,7 @@ const QUICK_TOGGLES: {
   desc: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  { key: 'backdropLightOn', label: 'Đèn nón phông', desc: 'Bật/tắt nón rọi tường', icon: Power },
   { key: 'redCenterFloorWashOn', label: 'Hắt sàn', desc: 'Bám đèn đỉnh + master', icon: Lamp },
   { key: 'redAutoContrast', label: 'Tương phản tự động', desc: 'Giữ sân khấu rõ nét', icon: Contrast },
   { key: 'redColorGrade', label: 'Tông ảnh tham chiếu', desc: 'Nâu đồng ấm · giữ sắc đỏ', icon: Palette },
@@ -171,7 +176,7 @@ function getActiveConeColor(state: LuxuryStudioState): string {
 }
 
 function getPresetFixtureColor(state: LuxuryStudioState, id: RedFixtureId): string {
-  if (id === 'leftBeam') return getActiveConeColor(state);
+  if (id === 'leftBeam') return RED_LEFT_BACKDROP_BEAM.color;
   const presetId = state.redLook === 'auto' ? 'highKeyCrimson' : state.redLook;
   return getRedLookPreset(presetId).fixtures[id].color;
 }
@@ -287,6 +292,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
       rimLightOn: true,
       backdropLightOn: true,
       redHideFixtures: true,
+      redLeftBeamOn: true,
       redCenterSpotOn: true,
       redCenterFloorWashOn: true,
       woodRimOn: true,
@@ -709,10 +715,10 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
       </details>
 
       {/* Per-fixture controls */}
-      <details className="group rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
+      <details open className="group rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Từng đèn S-WORLD 001
+            Công tắc &amp; mức từng đèn
           </span>
           <span className="ml-auto text-[9px] font-medium text-slate-400 dark:text-slate-500">
             {RED_FIXTURE_ROWS.length} kênh

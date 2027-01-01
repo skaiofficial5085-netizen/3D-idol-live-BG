@@ -43,6 +43,7 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   activeScene: 'greek',
   redLook: 'auto',
   redHideFixtures: true,
+  redLeftBeamOn: true,
   redCenterSpotOn: true,
   redCenterFloorWashOn: true,
   woodRimOn: true,
@@ -321,6 +322,7 @@ function loadPersistedStudioState(): LuxuryStudioState {
       'redHideFixtures',
       INITIAL_STUDIO_STATE.redHideFixtures
     ),
+    redLeftBeamOn: readOptionalBoolean('redLeftBeamOn', INITIAL_STUDIO_STATE.redLeftBeamOn),
     redCenterSpotOn: readOptionalBoolean(
       'redCenterSpotOn',
       INITIAL_STUDIO_STATE.redCenterSpotOn

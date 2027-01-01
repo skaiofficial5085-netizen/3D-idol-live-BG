@@ -221,8 +221,10 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.06;
-      renderer.shadowMap.enabled = !isSoftwareGl && stateRef.current.shadowsEnabled;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.enabled = isRedStudio
+        ? stateRef.current.shadowsEnabled
+        : !isSoftwareGl && stateRef.current.shadowsEnabled;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
     }
     container.appendChild(renderer.domElement);
 

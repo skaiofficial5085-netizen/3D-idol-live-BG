@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AudioAnalysisFrame,
+  AudioBandSource,
   AudioLightId,
   AudioSyncProfile,
   LightLevel,
@@ -29,7 +30,31 @@ import {
 type RedCueKey = 'KEY' | 'FILL' | 'TOP' | 'RIM_L' | 'RIM_R' | 'BACKDROP';
 
 const RED_CUE_KEYS: readonly RedCueKey[] = ['KEY', 'FILL', 'TOP', 'RIM_L', 'RIM_R', 'BACKDROP'];
-const LEFT_BACKDROP_FADE_DURATION_MS = 3000;
+/** Keep Red shadowing focused: a stable key plus the centre follow-spot. */
+const RED_SHADOW_CASTER_FIXTURES: ReadonlySet<RedLookFixtureId> = new Set(['centerSpot']);
+const LEFT_BACKDROP_FADE_DURATION_MS = 520;
+
+const RED_FIXTURE_AUDIO_CHANNEL: Record<RedLookFixtureId, AudioLightId> = {
+  warmSpot: 'lantern',
+  fill: 'fill',
+  top: 'top',
+  centerSpot: 'top',
+  rimL: 'rim',
+  rimR: 'rim',
+  corner: 'corner',
+  woodAccent: 'columns',
+  woodRim: 'columns',
+  leftBeam: 'backdrop',
+};
+
+const RED_CUE_AUDIO_CHANNEL: Record<RedCueKey, AudioLightId> = {
+  KEY: 'key',
+  FILL: 'fill',
+  TOP: 'top',
+  RIM_L: 'rim',
+  RIM_R: 'rim',
+  BACKDROP: 'backdrop',
+};
 
 interface RedCueState {
   currentInt: number;
@@ -51,22 +76,27 @@ interface RedCuePreset {
 const RED_CUE_PRESETS = {
   smoothSequence: [
     { name: 'sw-dual-amber-rim', active: ['RIM_L', 'RIM_R'] },
+    { name: 'sw-solo-backdrop', active: ['BACKDROP'] },
     { name: 'sw-key-cone', active: ['KEY', 'BACKDROP'] },
-    { name: 'sw-cone-rim-l', active: ['RIM_L', 'BACKDROP'] },
+    { name: 'sw-solo-rim-l', active: ['RIM_L'] },
     { name: 'sw-key-rim-r', active: ['KEY', 'RIM_R'] },
+    { name: 'sw-solo-key', active: ['KEY'] },
     { name: 'sw-top-rims-cone', active: ['TOP', 'RIM_L', 'RIM_R', 'BACKDROP'] },
-    { name: 'sw-solo-rim-r', active: ['RIM_R', 'BACKDROP'] },
+    { name: 'sw-solo-rim-r', active: ['RIM_R'] },
   ] as readonly RedCuePreset[],
   dynamicLow: [
     { name: 'sw-low-dual-rim', active: ['RIM_L', 'RIM_R'] },
+    { name: 'sw-low-solo-cone', active: ['BACKDROP'] },
     { name: 'sw-low-cone-rim-l', active: ['RIM_L', 'BACKDROP'] },
     { name: 'sw-low-key-rim-r', active: ['KEY', 'RIM_R'] },
-    { name: 'sw-low-silhouette-cone', active: ['RIM_L', 'RIM_R', 'BACKDROP'] },
+    { name: 'sw-low-solo-key', active: ['KEY'] },
+    { name: 'sw-low-silhouette-no-cone', active: ['RIM_L', 'RIM_R'] },
   ] as readonly RedCuePreset[],
   chase: [
     { name: 'sw-chase-key-rim-r', active: ['KEY', 'RIM_R'] },
+    { name: 'sw-chase-solo-backdrop', active: ['BACKDROP'] },
     { name: 'sw-chase-top-cone', active: ['TOP', 'BACKDROP'] },
-    { name: 'sw-chase-rim-l-cone', active: ['RIM_L', 'BACKDROP'] },
+    { name: 'sw-chase-rim-l-alone', active: ['RIM_L'] },
     { name: 'sw-chase-fill-rim-r', active: ['FILL', 'RIM_R'] },
   ] as readonly RedCuePreset[],
   fullStage: {
@@ -76,12 +106,14 @@ const RED_CUE_PRESETS = {
 };
 
 const DROP_DIM_ROTATION: readonly (readonly RedCueKey[])[] = [
+  ['BACKDROP'],
   ['FILL', 'TOP'],
   ['RIM_L'],
   ['FILL', 'KEY'],
+  ['BACKDROP', 'TOP'],
   ['TOP', 'RIM_R'],
   ['FILL'],
-  ['RIM_R'],
+  ['BACKDROP', 'RIM_R'],
   ['TOP', 'FILL'],
   ['KEY'],
 ];
@@ -318,7 +350,9 @@ export class RedLightingManager {
   private ambientEnabled = true;
   private keyEnabled = true;
   private backdropEnabled = true;
+  private leftBeamEnabled = true;
   private shadowsEnabled = true;
+  private readonly isSoftwareGl: boolean;
   private showBeams = false;
   private autoCycleOn = false;
 
@@ -438,6 +472,7 @@ export class RedLightingManager {
     this.renderer = renderer;
     this.fog = fog;
     this.components = components;
+    this.isSoftwareGl = isSoftwareGl;
     this.htmlSpot = components.htmlSpot ?? null;
     if (this.htmlSpot) {
       // The overhead lamp body is always invisible ("tàng hình model đèn đỉnh"),
@@ -505,19 +540,21 @@ export class RedLightingManager {
     this.keyLight = new THREE.DirectionalLight(initialLook.key.color, initialLook.key.intensity);
     this.keyLight.position.set(-1.35, 4.45, 2.55);
     this.keyLight.target.position.set(0.08, 1.05, -0.45);
-    this.keyLight.castShadow = !isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(isSoftwareGl ? 512 : 2048, isSoftwareGl ? 512 : 2048);
+    this.keyLight.castShadow = true;
+    const keyShadowSize = isSoftwareGl ? 1024 : 1536;
+    this.keyLight.shadow.mapSize.set(keyShadowSize, keyShadowSize);
     Object.assign(this.keyLight.shadow.camera, {
-      left: -3.5,
-      right: 3.5,
-      top: 3.8,
-      bottom: -3.5,
+      left: -4.2,
+      right: 4.2,
+      top: 4.4,
+      bottom: -4.2,
       near: 0.5,
-      far: 12,
+      far: 14,
     });
-    this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.02;
-    this.keyLight.shadow.radius = 8;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.028;
+    this.keyLight.shadow.radius = 3.5;
     this.lightRig.add(this.ambientLight, this.hemiLight, this.keyLight, this.keyLight.target);
 
     // Group 1/5 Soft Fill & Overhead Support Fixtures
@@ -854,6 +891,16 @@ export class RedLightingManager {
     spot.target = targetObj;
     group.add(spot);
 
+    if (RED_SHADOW_CASTER_FIXTURES.has(config.id)) {
+      const shadowSize = this.isSoftwareGl ? 512 : 1024;
+      spot.castShadow = false; // enabled in applyState() when shadowsEnabled is on
+      spot.shadow.mapSize.set(shadowSize, shadowSize);
+      spot.shadow.camera.near = 0.35;
+      spot.shadow.bias = -0.0005;
+      spot.shadow.normalBias = 0.03;
+      spot.shadow.radius = 3.2;
+    }
+
     group.lookAt(targetObj.position);
     this.lightRig.add(group, targetObj);
 
@@ -961,6 +1008,63 @@ export class RedLightingManager {
     return getRedLookPreset(this.activeLookId).focused;
   }
 
+  private getBandResponse(band: 'bass' | 'mid' | 'treble'): number {
+    const response = this.audioProfile.atmosphere[`${band}Response`];
+    return THREE.MathUtils.clamp(response ?? 1, 0, 2);
+  }
+
+  private softLimit(value: number, limit: number): number {
+    const safeLimit = Math.max(0.5, limit);
+    const kneeStart = safeLimit * 0.82;
+    if (value <= kneeStart) return value;
+    const excess = value - kneeStart;
+    const headroom = Math.max(0.18, safeLimit * 0.32);
+    return kneeStart + (excess * headroom) / (excess + headroom);
+  }
+
+  private getAudioChannelSignal(id: AudioLightId, frame: AudioAnalysisFrame): number {
+    const config = this.audioProfile.channels[id];
+    if (!config?.enabled) return 0;
+
+    const sensitivity = this.audioSensitivity;
+    let signal = 0;
+    switch (config.band as AudioBandSource) {
+      case 'bass':
+        signal = frame.bass * sensitivity * 1.65 * this.getBandResponse('bass');
+        break;
+      case 'mid':
+        signal = frame.mid * sensitivity * 1.85 * this.getBandResponse('mid');
+        break;
+      case 'treble':
+        signal = frame.treble * sensitivity * 2.1 * this.getBandResponse('treble');
+        break;
+      case 'rms':
+        signal = frame.rmsEnvelope * sensitivity * 2.25;
+        break;
+      case 'beat': {
+        const trust = 0.55 + 0.45 * THREE.MathUtils.clamp(frame.beatConfidence, 0, 1);
+        signal = Math.max(this.audioBeatPulse * 1.15 * trust, frame.beatStrength * 0.72);
+        break;
+      }
+      case 'peak':
+        signal = Math.max(frame.peakTransient, frame.peakHold * 0.28) * sensitivity * 1.9;
+        break;
+      case 'flux':
+        signal = (frame.spectralFlux * 0.62 + frame.onsetStrength * 0.38) * sensitivity * 2.05;
+        break;
+      case 'centroid':
+        signal = frame.spectralCentroid * sensitivity * 1.55;
+        break;
+      case 'rolloff':
+        signal = frame.spectralRolloff * sensitivity * 1.6;
+        break;
+      case 'zcr':
+        signal = frame.zeroCrossingRate * sensitivity * 1.85;
+        break;
+    }
+    return THREE.MathUtils.clamp(signal, 0, 1);
+  }
+
   private applyLevelTargets(state: LuxuryStudioState, level: LightLevel) {
     const look = getRedLookPreset(this.activeLookId);
     const vibe = this.getVibeColors(state.vibe);
@@ -1030,7 +1134,7 @@ export class RedLightingManager {
       corner: state.leftCornerLightOn,
       woodAccent: state.columnLightsOn,
       woodRim: state.woodRimOn,
-      leftBeam: state.backdropLightOn,
+      leftBeam: state.redLeftBeamOn !== false,
     };
     const washTintByFixture: Partial<Record<RedLookFixtureId, number>> = {
       warmSpot: vibe.warmSpot,
@@ -1060,7 +1164,8 @@ export class RedLightingManager {
       }
     }
 
-    // The left backdrop beam has its own warm, broad preset and only follows active music.
+    // The diagonal backdrop beam is independent from the overhead cone and
+    // keeps its own warm preset, color and switch in every look.
     const leftBeam = this.fixtures.find((f) => f.id === 'leftBeam');
     if (leftBeam) {
       const beamGain = THREE.MathUtils.clamp(gains?.leftBeam ?? 1, 0, 2);
@@ -1084,8 +1189,9 @@ export class RedLightingManager {
   }
 
   private updateLeftBeamAudioMix(nowMs: number) {
-    const musicIsAudible = this.audioActive && this.audioFrameSnapshot.energy > 0;
-    const target = musicIsAudible && this.backdropEnabled ? 1 : 0;
+    // The diagonal wall beam has its own independent switch and remains usable
+    // without music; audio only animates it, never acts as its power switch.
+    const target = this.leftBeamEnabled ? 1 : 0;
     const progress = THREE.MathUtils.clamp(
       (nowMs - this.leftBeamAudioMixStartTime) / LEFT_BACKDROP_FADE_DURATION_MS,
       0,
@@ -1170,6 +1276,7 @@ export class RedLightingManager {
     this.ambientEnabled = state.ambientLightOn;
     this.keyEnabled = state.keyLightOn;
     this.backdropEnabled = state.backdropLightOn;
+    this.leftBeamEnabled = state.redLeftBeamOn !== false;
     this.updateLeftBeamAudioMix(performance.now());
     this.shadowsEnabled = state.shadowsEnabled;
     this.showBeams = state.lightBeamsOn;
@@ -1177,8 +1284,16 @@ export class RedLightingManager {
     this.fixturesHidden = state.redHideFixtures !== false;
     this.floorWashEnabled = state.redCenterFloorWashOn !== false;
     this.autoContrastEnabled = state.redAutoContrast !== false;
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.type = THREE.VSMShadowMap;
     this.renderer.shadowMap.enabled = state.shadowsEnabled;
+    this.renderer.shadowMap.needsUpdate = true;
     this.keyLight.castShadow = state.shadowsEnabled;
+    for (const f of this.fixtures) {
+      if (RED_SHADOW_CASTER_FIXTURES.has(f.id)) {
+        f.spot.castShadow = state.shadowsEnabled;
+      }
+    }
     this.applyFixtureVisibility();
 
     const wasInitialized = this.hasInitialized;
@@ -1306,7 +1421,9 @@ export class RedLightingManager {
 
     if (shouldBeActive && frame?.beat && frame.beatCount !== this.lastAudioBeatCount) {
       this.lastAudioBeatCount = frame.beatCount;
-      this.audioBeatPeak = 0.55 + frame.beatStrength * 0.45;
+      this.audioBeatPeak =
+        (0.55 + frame.beatStrength * 0.45) *
+        THREE.MathUtils.clamp(this.audioProfile.atmosphere.beatStrength, 0, 2);
       this.audioBeatStartTime = nowMs;
       this.audioBeatDurationMs = this.getAudioFadeDuration(frame.bpm, fadeDurationMs);
       this.recentBeatTimesMs[this.recentBeatCursor] = nowMs;
@@ -1467,7 +1584,6 @@ export class RedLightingManager {
     }
 
     const frame = this.audioFrame;
-    const sens = this.audioSensitivity;
     let beatsInWindow = 0;
     for (let i = 0; i < this.recentBeatTimesMs.length; i++) {
       const t = this.recentBeatTimesMs[i];
@@ -1479,7 +1595,7 @@ export class RedLightingManager {
         ? THREE.MathUtils.clamp((frame.bpm - 65) / 90, 0, 1)
         : 0.45;
     const energyNorm = THREE.MathUtils.clamp(
-      Math.max(frame.energy, frame.rmsEnvelope * sens * 1.85),
+      Math.max(frame.energy, frame.rmsEnvelope * this.audioSensitivity * 1.85),
       0,
       1
     );
@@ -1539,9 +1655,9 @@ export class RedLightingManager {
       this.silhouetteMul = THREE.MathUtils.damp(this.silhouetteMul, 1, 7.5, deltaSeconds);
     }
 
-    // 1. Ambient Bass Dip (max -50%)
-    const clampedBass = THREE.MathUtils.clamp(frame.bass * sens * 1.65, 0, 1);
-    const ambientTarget = 1 - 0.5 * clampedBass;
+    // 1. Ambient follows its selected profile band; bass is the default.
+    const ambientSignal = this.getAudioChannelSignal('ambient', frame);
+    const ambientTarget = 1 - 0.5 * ambientSignal;
     this.ambientBassMul = THREE.MathUtils.damp(
       this.ambientBassMul,
       ambientTarget,
@@ -1549,29 +1665,31 @@ export class RedLightingManager {
       deltaSeconds
     );
 
-    // 2. Key & Floor/Wood Wash Mid % (staggered 130-280ms)
-    const midPct = THREE.MathUtils.clamp(frame.mid * sens * 1.85, 0, 1);
+    // 2. Key and wood wash each follow their own configured audio band.
+    const columnSignal = this.getAudioChannelSignal('columns', frame);
+    const keySignal = this.getAudioChannelSignal('key', frame);
     const colTimeMs = THREE.MathUtils.lerp(360, 130, this.smoothedMusicIntensity);
     const staggerMs = THREE.MathUtils.lerp(280, 130, this.smoothedMusicIntensity);
     const keyTimeMs = colTimeMs + staggerMs;
     this.midColumnFollow = THREE.MathUtils.damp(
       this.midColumnFollow,
-      midPct,
-      (midPct > this.midColumnFollow ? 1000 : 720) / colTimeMs,
+      columnSignal,
+      (columnSignal > this.midColumnFollow ? 1000 : 720) / colTimeMs,
       deltaSeconds
     );
     this.midKeyFollow = THREE.MathUtils.damp(
       this.midKeyFollow,
-      midPct,
-      (midPct > this.midKeyFollow ? 1000 : 720) / keyTimeMs,
+      keySignal,
+      (keySignal > this.midKeyFollow ? 1000 : 720) / keyTimeMs,
       deltaSeconds
     );
 
-    // 3. Overhead Backdrop Cone slow low-pass Bass filter (Penumbra & 1/d² Distance)
+    // 3. Backdrop follows its selected profile band with a slow low-pass.
+    const backdropSignal = this.getAudioChannelSignal('backdrop', frame);
     this.backdropBassSlow = THREE.MathUtils.damp(
       this.backdropBassSlow,
-      clampedBass,
-      (clampedBass > this.backdropBassSlow ? 0.85 : 0.45) *
+      backdropSignal,
+      (backdropSignal > this.backdropBassSlow ? 0.85 : 0.45) *
         THREE.MathUtils.lerp(0.7, 1.25, this.smoothedMusicIntensity),
       deltaSeconds
     );
@@ -1622,16 +1740,23 @@ export class RedLightingManager {
       1.25
     );
 
-    const targetColorPhase =
-      this.audioProfile.preset === 'luxuryBright'
-        ? frame.spectralCentroid * 0.35
+    const centroidWeight = THREE.MathUtils.clamp(this.audioProfile.atmosphere.centroidColor, 0, 1);
+    const colorBeatPulse = frame.beat
+      ? THREE.MathUtils.clamp(this.audioProfile.atmosphere.backdropRgbBlink, 0, 1) * 0.12
+      : 0;
+    const targetColorPhase = THREE.MathUtils.clamp(
+      (this.audioProfile.preset === 'luxuryBright'
+        ? frame.spectralCentroid * centroidWeight
         : this.audioProfile.preset === 'cinematicContrast'
           ? Math.floor(frame.beatCount / 8) % 2 === 0
             ? 0.12
             : 0.88
           : Math.floor(frame.beatCount / 4) % 2 === 0
             ? 0
-            : 1;
+            : 1) + colorBeatPulse,
+      0,
+      1
+    );
     this.audioColorPhase = THREE.MathUtils.damp(
       this.audioColorPhase,
       targetColorPhase,
@@ -1674,22 +1799,44 @@ export class RedLightingManager {
     const isDynamic = presetId === 'stageGroove';
 
     const tempoScale = THREE.MathUtils.lerp(0.65, 1.42, this.smoothedMusicIntensity);
-    const attack = (isSmooth ? 0.045 : isDynamic ? 0.24 : 0.12) * tempoScale;
-    const release = (isSmooth ? 0.025 : isDynamic ? 0.09 : 0.05) * tempoScale;
+    const smoothingRate = THREE.MathUtils.mapLinear(this.audioSmoothing, 0, 100, 1.45, 0.55);
+    const attack = THREE.MathUtils.clamp(
+      this.audioProfile.atmosphere.attackSpeed * 0.02 * smoothingRate * tempoScale * (isSmooth ? 0.7 : isDynamic ? 1.3 : 1),
+      0.02,
+      0.4
+    );
+    const release = THREE.MathUtils.clamp(
+      this.audioProfile.atmosphere.releaseSpeed * 0.02 * smoothingRate * tempoScale,
+      0.01,
+      0.3
+    );
     const userFadeMs = THREE.MathUtils.clamp(this.transitionDurationMs, 100, 5000);
     const adaptiveFadeMs = userFadeMs * THREE.MathUtils.lerp(1.38, 0.6, this.smoothedMusicIntensity);
 
     if (isDefault) {
       const extraOpen = THREE.MathUtils.clamp((this.smoothVol - 0.36) / 0.38, 0.22, 1);
+      const backdropConfig = this.audioProfile.channels.backdrop;
+      const backdropSignal = this.getAudioChannelSignal('backdrop', frame);
+      // S-WORLD 001 phrase lighting: the overhead cone retreats deep into the
+      // dark on quiet intro/build passages and opens up on groove/drop. The
+      // change is gradual (no beat-rate strobing) and Key/Rim stay stable.
+      const backdropTarget = !backdropConfig.enabled
+        ? 1
+        : frame.phase === 'intro'
+          ? THREE.MathUtils.lerp(0.035, 0.44, backdropSignal)
+          : frame.phase === 'build'
+            ? THREE.MathUtils.lerp(0.14, 0.72, backdropSignal)
+            : frame.phase === 'drop'
+              ? THREE.MathUtils.lerp(0.58, 1, backdropSignal)
+              : THREE.MathUtils.lerp(0.24, 0.88, backdropSignal);
       for (const key of RED_CUE_KEYS) {
         const st = this.cueStates[key];
-        const isCore =
-          key === 'KEY' || key === 'RIM_L' || key === 'RIM_R' || key === 'BACKDROP';
-        st.targetInt = isCore ? 1 : extraOpen;
+        const isCore = key === 'KEY' || key === 'RIM_L' || key === 'RIM_R';
+        st.targetInt = key === 'BACKDROP' ? backdropTarget : isCore ? 1 : extraOpen;
         st.isActive = st.targetInt > 0.02;
         st.fadeDurationMs = 0;
       }
-      this.activeCuePresetName = 'sw-default-base';
+      this.activeCuePresetName = 'sw-default-independent';
     } else if (isSmooth) {
       const isSlow = frame.bpm !== null && frame.bpm < 88;
       const beatInterval = isSlow ? 4 : 8;
@@ -1748,8 +1895,13 @@ export class RedLightingManager {
             const key = RED_CUE_KEYS[i];
             const st = this.cueStates[key];
             const isDimmed = dimmedPair.includes(key);
-            // Keep Hard Amber Rim + Overhead Cone prominent during Drop
-            const dimLevel = isDimmed ? 0.16 + ((rotIdx + i) % 5) * 0.045 : 1;
+            // Let the backdrop cone disappear for selected drop accents while
+            // independent key/rim channels continue to carry the stage.
+            const dimLevel = isDimmed
+              ? key === 'BACKDROP'
+                ? 0.018
+                : 0.12 + ((rotIdx + i) % 4) * 0.035
+              : 1;
             if (Math.abs(st.targetInt - dimLevel) > 0.005 || st.isActive !== !isDimmed) {
               st.fadeFrom = st.currentInt;
               st.targetInt = dimLevel;
@@ -1788,19 +1940,12 @@ export class RedLightingManager {
     }
 
     const frameScale = Math.max(0.1, deltaSeconds * 60);
-    const sens = this.audioSensitivity;
     for (const key of RED_CUE_KEYS) {
       const st = this.cueStates[key];
       st.attack = attack;
       st.release = release;
-      const raw =
-        key === 'KEY'
-          ? frame.bass * sens * 1.65
-          : key === 'FILL' || key === 'BACKDROP'
-            ? frame.mid * sens * 1.85
-            : key === 'TOP'
-              ? (frame.mid * 0.65 + frame.bass * 0.35) * sens * 1.75
-              : (frame.treble * 0.8 + frame.peakTransient * 0.45) * sens * 2.0;
+      const channel = RED_CUE_AUDIO_CHANNEL[key];
+      const raw = this.getAudioChannelSignal(channel, frame);
       const clamped = THREE.MathUtils.clamp(raw, 0, 1);
       const shaped = isSmooth ? Math.sin(clamped * (Math.PI / 2)) : clamped;
       const sigStep = 1 - (1 - (shaped > this.cueSignalLevels[key] ? attack : release)) ** frameScale;
@@ -1824,43 +1969,12 @@ export class RedLightingManager {
       }
     }
 
-    // Mirror active levels into UI meters
-    this.audioChannelLevels.ambient = THREE.MathUtils.clamp(1 - (this.ambientBassMul - 0.5) * 2, 0, 1);
-    this.audioChannelLevels.key = THREE.MathUtils.clamp(
-      this.midKeyFollow * this.cueStates.KEY.currentInt * this.silhouetteMul,
-      0,
-      1
-    );
-    this.audioChannelLevels.columns = THREE.MathUtils.clamp(
-      this.midColumnFollow * (0.45 + this.progressiveLift * 0.55),
-      0,
-      1
-    );
-    this.audioChannelLevels.corner = THREE.MathUtils.clamp((this.cornerBeatMul - 0.75) / 0.5, 0, 1);
-    this.audioChannelLevels.fill = THREE.MathUtils.clamp(
-      this.cueSignalLevels.FILL * this.cueStates.FILL.currentInt,
-      0,
-      1
-    );
-    this.audioChannelLevels.top = THREE.MathUtils.clamp(
-      this.cueSignalLevels.TOP * this.cueStates.TOP.currentInt,
-      0,
-      1
-    );
-    this.audioChannelLevels.rim = THREE.MathUtils.clamp(
-      Math.max(
-        this.cueSignalLevels.RIM_L * this.cueStates.RIM_L.currentInt,
-        this.cueSignalLevels.RIM_R * this.cueStates.RIM_R.currentInt
-      ),
-      0,
-      1
-    );
-    this.audioChannelLevels.backdrop = THREE.MathUtils.clamp(
-      this.cueSignalLevels.BACKDROP * this.cueStates.BACKDROP.currentInt,
-      0,
-      1
-    );
-    this.audioChannelLevels.lantern = THREE.MathUtils.clamp(this.smoothVol, 0, 1);
+    // Mirror the live response of every audio channel into the UI meters.
+    for (const id of AUDIO_LIGHT_IDS) {
+      const config = this.audioProfile.channels[id];
+      this.audioChannelLevels[id] =
+        config.enabled && frame ? this.getAudioChannelSignal(id, frame) : 0;
+    }
   }
 
   private applyTransitionFrame(progress: number, elapsedSeconds: number) {
@@ -1922,6 +2036,7 @@ export class RedLightingManager {
     this.backdropSpot.color.copy(this.startBackdropColor).lerp(this.targetBackdropColor, progress);
     this.backdropSpot.angle = bdAngle;
     this.backdropSpot.penumbra = bdPen;
+    this.backdropTarget.position.set(0.08, 2.22, RED_STUDIO_WALL_Z + 0.04);
     this.backdropRig.position.z = RED_STUDIO_WALL_Z + bdDist;
     const dFactor = Math.min(3.2, 2.4 / Math.max(0.32, bdDist * bdDist));
     this.backdropSpot.intensity = this.backdropEnabled ? bdPower * dFactor * 2.8 : 0;
@@ -1962,106 +2077,230 @@ export class RedLightingManager {
       this.resolveMoodColors(frame);
     }
 
-    // 1. Group 5 — Ambient & Hemisphere Bass Dip (max -50%) + Fog Depth
-    if (blend > 0.002 && frame && this.ambientEnabled) {
-      const ambMul = THREE.MathUtils.lerp(1, this.ambientBassMul, blend);
+    const atmosphere = this.audioProfile.atmosphere;
+    const limiter = THREE.MathUtils.clamp(atmosphere.softLimiter, 0.5, 1.5);
+
+    // 1. Ambient/Hemi channel follows its selected band independently.
+    const ambientConfig = this.audioProfile.channels.ambient;
+    const ambientBlend = ambientConfig.enabled ? blend : 0;
+    if (ambientBlend > 0.002 && frame && this.ambientEnabled) {
+      const ambientSignal = this.getAudioChannelSignal('ambient', frame);
+      const profileGain = THREE.MathUtils.lerp(
+        ambientConfig.minLevel,
+        ambientConfig.maxLevel,
+        ambientSignal
+      );
+      const ambMul =
+        THREE.MathUtils.lerp(1, this.ambientBassMul, ambientBlend) *
+        THREE.MathUtils.lerp(1, profileGain, ambientBlend);
       this.ambientLight.intensity *= ambMul;
       this.hemiLight.intensity *= ambMul;
-      this.fog.density += ambDepthLift * 0.005 * blend;
+      this.fog.density += ambDepthLift * 0.005 * ambientBlend * atmosphere.fogBoost;
       this.renderer.toneMappingExposure = Math.min(
         this.targetExposure + 0.035,
-        this.renderer.toneMappingExposure + (frame.rmsEnvelope * 0.012 + beatPulse * 0.012) * blend
+        this.renderer.toneMappingExposure +
+          (frame.rmsEnvelope * 0.012 + beatPulse * 0.012) *
+            atmosphere.exposurePulse *
+            24 *
+            ambientBlend
       );
     }
 
-    // 2. Group 1 — Neutral Key Light Mid % + Silhouette Break Cut!
-    if (blend > 0.002 && frame && this.keyEnabled) {
-      const keyGate = THREE.MathUtils.lerp(1, this.cueStates.KEY.currentInt, blend);
-      const keyMidMul = THREE.MathUtils.lerp(0.82, 1.14, this.midKeyFollow);
-      const keyBeat = isDynamicMode ? beatPulse * 0.1 : 0;
-      const silMul = THREE.MathUtils.lerp(1, this.silhouetteMul, blend);
-      this.keyLight.intensity *=
-        THREE.MathUtils.lerp(1, keyMidMul + keyBeat, blend) * keyGate * silMul;
+    // 2. Key channel is independently enabled and follows its own profile band.
+    const keyConfig = this.audioProfile.channels.key;
+    const keyBlend = keyConfig.enabled ? blend : 0;
+    if (keyBlend > 0.002 && frame && this.keyEnabled) {
+      const keySignal = this.getAudioChannelSignal('key', frame);
+      const profileGain = THREE.MathUtils.lerp(keyConfig.minLevel, keyConfig.maxLevel, keySignal);
+      const staggerGain = THREE.MathUtils.lerp(0.93, 1.07, this.midKeyFollow);
+      const keyBeat = beatPulse * keyConfig.beatFlash * atmosphere.beatStrength * 0.32;
+      const keyPeak = frame.peakTransient * atmosphere.peakAccent * 0.16;
+      const keyLevel = this.softLimit(
+        profileGain * staggerGain + keyBeat + keyPeak,
+        limiter * 1.05
+      );
+      const keyGate = THREE.MathUtils.lerp(1, this.cueStates.KEY.currentInt, keyBlend);
+      const silMul = THREE.MathUtils.lerp(1, this.silhouetteMul, keyBlend);
+      this.keyLight.intensity *= THREE.MathUtils.lerp(1, keyLevel, keyBlend) * keyGate * silMul;
+      if (Math.abs(keyConfig.colorShift) > 0.001 && this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
+        this.keyLight.color.lerp(
+          this.moodWashColor,
+          THREE.MathUtils.clamp(
+            keyConfig.colorShift * (0.25 + keySignal * 0.35) * 0.6 * keyBlend,
+            0,
+            0.35
+          )
+        );
+      }
+      // Key softness (penumbra shift / glow) maps onto VSM shadow softness.
+      const keySoft = this.softLimit(
+        8 * (0.62 + keyConfig.blurGlow * (0.38 + keySignal * 0.5) + Math.abs(keyConfig.penumbraShift) * keySignal),
+        10
+      );
+      this.keyLight.shadow.radius = THREE.MathUtils.lerp(
+        this.keyLight.shadow.radius,
+        THREE.MathUtils.clamp(keySoft, 2, 10),
+        keyBlend
+      );
       this.keyLight.visible = this.keyLight.intensity > 0.002;
     }
 
-    // 3. Groups 2 & 4 — Hard Amber Rim + Progressive Floor/Wood Washes
-    const progressiveWashMul = THREE.MathUtils.lerp(0.65, 1.15, this.progressiveLift);
+    // 3. Every fixture is driven only by its own channel configuration:
+    //    band, min/max level, beat flash, peak accent, beam angle, penumbra,
+    //    colour shift, aim sweep and glow. Cue gating also follows that channel,
+    //    so an independent fixture is never forced into the same choreography.
+    const progressiveWashMul = THREE.MathUtils.lerp(0.72, 1.12, this.progressiveLift);
 
     for (const f of this.fixtures) {
-      const cueGate = f.cueKey
-        ? THREE.MathUtils.lerp(1, this.cueStates[f.cueKey].currentInt, blend)
-        : 1;
-      const sig = f.cueKey ? this.cueSignalLevels[f.cueKey] : this.smoothVol;
+      const audioChannel = RED_FIXTURE_AUDIO_CHANNEL[f.id];
+      const audioConfig = this.audioProfile.channels[audioChannel];
+      const channelBlend = audioConfig.enabled ? blend : 0;
+      const sig =
+        frame && audioConfig.enabled ? this.getAudioChannelSignal(audioChannel, frame) : 0;
+      const cueGate =
+        f.cueKey && audioConfig.enabled
+          ? THREE.MathUtils.lerp(1, this.cueStates[f.cueKey].currentInt, channelBlend)
+          : 1;
       let trailBlur = 0;
+      let audioScale = cueGate;
 
-      if (blend > 0.002 && frame) {
-        if (f.id === 'corner') {
-          // Rule 4: strict ±25% Beat Bounce on foreground petal/mannequin wash
-          const mul = THREE.MathUtils.clamp(
-            THREE.MathUtils.lerp(1, this.cornerBeatMul, blend),
-            0.85,
-            1.15
-          );
-          f.spot.intensity *= mul;
-          if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
-            f.spot.color.lerp(this.moodWashColor, 0.24 * blend);
-          }
-        } else if (f.id === 'woodAccent') {
-          // Rule 2 (leading layer): Mid % staggered ahead of Key + Progressive Color Lift
-          const woodMul = THREE.MathUtils.lerp(0.8, 1.15, this.midColumnFollow) * progressiveWashMul;
-          f.spot.intensity *= THREE.MathUtils.lerp(1, woodMul, blend);
-          if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
-            f.spot.color.lerp(this.moodWashColor, 0.3 * blend);
-          }
-        } else if (f.id === 'woodRim') {
-          const edgeLift = THREE.MathUtils.lerp(0.94, 1.1, this.midColumnFollow);
-          const gentleBeat = isDynamicMode ? beatPulse * 0.04 : 0;
-          f.spot.intensity *= THREE.MathUtils.lerp(1, edgeLift + gentleBeat, blend) * cueGate;
-        } else if (f.id === 'warmSpot') {
-          f.spot.intensity *= THREE.MathUtils.lerp(1, 0.92 + this.smoothVol * 0.16, blend);
-        } else if (f.id === 'rimL' || f.id === 'rimR') {
-          // Group 2 — Hard Warm/Amber Rim stays iconic and bright during dark & silhouette cuts!
-          const isDropPunch = frame.phase === 'drop' || this.smoothVol >= 0.72;
-          const stereo = isDropPunch
+      if (channelBlend > 0.002 && frame) {
+        const isRim = f.id === 'rimL' || f.id === 'rimR';
+        const isDropPunch = frame.phase === 'drop' || this.smoothVol >= 0.72;
+        const rimWeight = isRim
+          ? isDropPunch
             ? 1
             : (f.id === 'rimL') === (frame.beatCount % 2 === 0)
               ? 1
-              : 0.35;
-          const rimBeat = isDynamicMode ? beatPulse * 0.22 * stereo : beatPulse * 0.1;
-          const transientSnap = frame.peakTransient * 0.14;
-          const rimMod = THREE.MathUtils.lerp(0.94, 1.14, sig) + rimBeat + transientSnap;
-          // During Silhouette Cut, boost rim slightly for crisp backlit contour!
-          const silBoost = THREE.MathUtils.lerp(1, 1.25, (1 - this.silhouetteMul) * blend);
-          f.spot.intensity *= THREE.MathUtils.lerp(1, rimMod, blend) * cueGate * silBoost;
-          // Lock rim color to the look's palette (amber rims stay amber; Magenta look keeps its pink/violet rim)
-          if (this.activeLookId !== 'magentaBacklight') {
-            this.moodTempColor
-              .copy(this.amberRimColor)
-              .lerp(this.amberRimHighlight, Math.min(1, sig + frame.peakTransient * 0.4));
-            f.spot.color.lerp(this.moodTempColor, 0.85);
-          }
-        } else {
-          const beatGain = isDynamicMode ? beatPulse * 0.22 : 0;
-          const mod = THREE.MathUtils.lerp(0.9, 1.12, sig) + beatGain;
-          f.spot.intensity *= THREE.MathUtils.lerp(1, mod, blend) * cueGate;
+              : 0.32
+          : 1;
+
+        // Base response comes from the channel's min/max level and selected band.
+        let level = THREE.MathUtils.lerp(audioConfig.minLevel, audioConfig.maxLevel, sig);
+
+        // S-WORLD art direction layered on top of the channel response.
+        if (f.id === 'woodAccent' || f.id === 'woodRim') {
+          level *= progressiveWashMul;
+        } else if (f.id === 'corner' && Math.abs(this.cornerBeatMul - 1) > 0.002) {
+          level *= THREE.MathUtils.lerp(1, this.cornerBeatMul, 0.55);
+        } else if (f.id === 'warmSpot') {
+          level *= THREE.MathUtils.lerp(0.95, 1.06, this.smoothVol);
+        } else if (f.id === 'leftBeam') {
+          // The diagonal wall beam breathes gently and never inherits cone blackouts.
+          level = THREE.MathUtils.lerp(1, level, 0.55);
+        } else if (f.id === 'centerSpot') {
+          // Keep the centre follow-spot controlled, with only a light breath.
+          level = THREE.MathUtils.lerp(1, level, 0.55);
         }
 
-        // Gentle secondary angle drift + soft blur trail in Linh hoạt
-        if (isDynamicMode) {
+        const beatWeight =
+          isRim ? 0.9 * rimWeight : f.id === 'centerSpot' || f.id === 'leftBeam' ? 0.35 : 1;
+        const beatGain = beatPulse * audioConfig.beatFlash * atmosphere.beatStrength * beatWeight;
+        const accentWeight = isRim
+          ? 0.34
+          : f.id === 'corner'
+            ? 0.3
+            : f.id === 'top'
+              ? 0.24
+              : f.id === 'centerSpot' || f.id === 'leftBeam'
+                ? 0.12
+                : 0.18;
+        const peakGain =
+          frame.peakTransient * atmosphere.peakAccent * accentWeight * (0.35 + sig * 0.65);
+        const limited = this.softLimit(
+          level + beatGain + peakGain,
+          limiter * (isRim ? 1.06 : f.id === 'corner' ? 1.12 : 1)
+        );
+        audioScale = THREE.MathUtils.lerp(1, limited, channelBlend) * cueGate;
+
+        // During silhouette cuts the hard amber rims stay crisp and bright.
+        if (isRim) {
+          audioScale *= THREE.MathUtils.lerp(1, 1.22, (1 - this.silhouetteMul) * channelBlend);
+        }
+
+        // Gentle secondary drift + soft light-trail blur in Linh hoạt.
+        const driftFixture =
+          f.id === 'corner' ||
+          f.id === 'woodAccent' ||
+          f.id === 'woodRim' ||
+          f.id === 'fill' ||
+          f.id === 'top' ||
+          isRim;
+        if (isDynamicMode && driftFixture) {
           const speed =
             f.id === 'corner' ? 0.24 : f.id === 'woodAccent' ? 0.18 : f.id === 'woodRim' ? 0.12 : 0.2;
           const amp = f.id === 'woodRim' ? 0.06 : f.id === 'corner' ? 0.24 : 0.18;
-          f.targetObj.position.x += Math.sin(elapsedSeconds * speed + f.phase) * amp * blend * cueGate;
+          f.targetObj.position.x +=
+            Math.sin(elapsedSeconds * speed + f.phase) * amp * 0.45 * channelBlend * cueGate;
           f.targetObj.position.y +=
-            Math.cos(elapsedSeconds * speed * 0.72 + f.phase) * amp * 0.42 * blend * cueGate;
-          trailBlur = Math.abs(Math.cos(elapsedSeconds * speed + f.phase)) * blend * cueGate;
-          f.spot.penumbra = THREE.MathUtils.clamp(f.basePenumbra + trailBlur * 0.12, 0.22, 1);
+            Math.cos(elapsedSeconds * speed * 0.72 + f.phase) *
+            amp *
+            0.2 *
+            channelBlend *
+            cueGate;
+          trailBlur = Math.abs(Math.cos(elapsedSeconds * speed + f.phase)) * channelBlend * cueGate;
         }
       }
 
+      f.spot.intensity *= audioScale;
+
       if (f.id === 'leftBeam') {
         f.spot.intensity *= this.leftBeamAudioMix;
+      }
+
+      // Channel-driven beam shape, edge softness, colour drift and aim sweep.
+      if (channelBlend > 0.002 && frame) {
+        if (Math.abs(audioConfig.angleSpread) > 0.001) {
+          const angleSignal = THREE.MathUtils.clamp(
+            sig * 0.85 + beatPulse * audioConfig.beatFlash * 0.45,
+            0,
+            1
+          );
+          f.spot.angle = THREE.MathUtils.clamp(
+            f.baseAngle + audioConfig.angleSpread * angleSignal * channelBlend,
+            THREE.MathUtils.degToRad(18),
+            THREE.MathUtils.degToRad(62)
+          );
+        }
+        const rolloffSoft = (frame.spectralRolloff - 0.5) * atmosphere.rolloffTexture * channelBlend;
+        if (Math.abs(audioConfig.penumbraShift) > 0.001 || Math.abs(rolloffSoft) > 0.001) {
+          f.spot.penumbra = THREE.MathUtils.clamp(
+            f.basePenumbra + audioConfig.penumbraShift * sig * channelBlend + rolloffSoft * 0.075,
+            0.18,
+            1
+          );
+        }
+        if (audioConfig.aimSweep > 0.001 && f.id !== 'woodAccent' && f.id !== 'woodRim') {
+          const speed = this.audioProfile.preset === 'cinematicContrast' ? 0.09 : 0.08;
+          const ampScale =
+            f.id === 'leftBeam'
+              ? 0.48
+              : f.id === 'centerSpot'
+                ? 0.12
+                : f.id === 'corner'
+                  ? 0.34
+                  : 0.26;
+          const sweep = audioConfig.aimSweep * channelBlend * cueGate * ampScale;
+          f.targetObj.position.x +=
+            Math.sin(elapsedSeconds * speed + f.phase) * sweep +
+            Math.sin(elapsedSeconds * 0.7 + f.phase) * sweep * 0.35;
+          f.targetObj.position.y +=
+            Math.cos(elapsedSeconds * speed * 0.7 + f.phase) * sweep * 0.3;
+        }
+        if (
+          audioConfig.colorShift > 0.001 &&
+          this.audioProfile.preset !== 'luxuryBright' &&
+          !focusedLook
+        ) {
+          f.spot.color.lerp(
+            this.moodWashColor,
+            THREE.MathUtils.clamp(
+              audioConfig.colorShift * (0.3 + sig * 0.4) * 0.7 * channelBlend,
+              0,
+              0.45
+            )
+          );
+        }
       }
 
       // Low-pass filter intensity/color so every cue, transition and audio pulse
@@ -2081,10 +2320,27 @@ export class RedLightingManager {
 
       const normInt = THREE.MathUtils.clamp(f.spot.intensity / 3.4, 0, 1);
       f.glowMat.color.copy(f.spot.color);
+      const glowProfile = THREE.MathUtils.lerp(
+        1,
+        0.72 + audioConfig.blurGlow * 0.56,
+        channelBlend
+      );
+      const sparkle =
+        frame && channelBlend > 0.002
+          ? Math.sin(elapsedSeconds * 22.4 + f.phase * 4.3) *
+            frame.zeroCrossingRate *
+            this.audioProfile.atmosphere.zcrSparkle *
+            0.025 *
+            channelBlend
+          : 0;
       f.glowMat.opacity = isLit
-        ? Math.min(0.68, (0.1 + normInt * 0.45) * cueGate * (1 + ambDepthLift * 0.16))
+        ? Math.min(
+            0.68,
+            (0.1 + normInt * 0.45 + sparkle) * cueGate * glowProfile * (1 + ambDepthLift * 0.16)
+          )
         : 0;
-      const gScale = 0.82 + normInt * 0.62 + trailBlur * 0.2 + ambDepthLift * 0.12;
+      const gScale =
+        (0.82 + normInt * 0.62 + trailBlur * 0.2 + ambDepthLift * 0.12) * glowProfile;
       f.glowSprite.scale.set(gScale, gScale, 1);
 
       const isRim = f.id === 'rimL' || f.id === 'rimR';
@@ -2109,7 +2365,12 @@ export class RedLightingManager {
                 ? 0.036
                 : 0.02
           : 0.0;
-      const coneOpacity = isLit ? beamBase * (0.35 + normInt * 0.9) * cueGate : 0;
+      const beamAtmosphereGain = frame
+        ? 1 + this.audioProfile.atmosphere.beamBoost * channelBlend * 0.22
+        : 1;
+      const coneOpacity = isLit
+        ? beamBase * (0.35 + normInt * 0.9) * cueGate * beamAtmosphereGain
+        : 0;
       f.coneMesh.visible = coneOpacity > 0.002;
       f.coneMat.uniforms.uColor.value.copy(f.spot.color);
       f.coneMat.uniforms.uOpacity.value = Math.min(0.13, coneOpacity);
@@ -2169,39 +2430,72 @@ export class RedLightingManager {
       this.htmlSpot.lensMat.color.copy(spotColor).lerp(this.whiteScratch, 0.55);
     }
 
-    // 4. Group 3 — Overhead Tight Backdrop Cone Spot over S-WORLD 001 (Progressive Lift + Slow Bass 1/d²)
-    const bdCueGate = THREE.MathUtils.lerp(1, this.cueStates.BACKDROP.currentInt, blend);
-    if (blend > 0.002 && frame && this.backdropEnabled) {
-      const dist = THREE.MathUtils.lerp(this.targetBackdropDist, this.backdropSmoothDist, blend);
+    // 4. Independent overhead backdrop cone. Its audio channel may dim it to near-black
+    // without forcing Key, Rim or the diagonal wall beam to follow.
+    const backdropConfig = this.audioProfile.channels.backdrop;
+    const backdropBlend = backdropConfig.enabled ? blend : 0;
+    const backdropSignal = frame ? this.getAudioChannelSignal('backdrop', frame) : 0;
+    const bdCueGate = THREE.MathUtils.lerp(
+      1,
+      this.cueStates.BACKDROP.currentInt,
+      backdropBlend
+    );
+    if (backdropBlend > 0.002 && frame && this.backdropEnabled) {
+      const dist = THREE.MathUtils.lerp(this.targetBackdropDist, this.backdropSmoothDist, backdropBlend);
       this.backdropRig.position.z = RED_STUDIO_WALL_Z + dist;
       const progressiveAngleAdd = THREE.MathUtils.degToRad(
         THREE.MathUtils.lerp(-5, 11, this.progressiveLift)
       );
       this.backdropSpot.angle = THREE.MathUtils.clamp(
-        this.targetBackdropAngle + progressiveAngleAdd * blend,
-        THREE.MathUtils.degToRad(22),
-        THREE.MathUtils.degToRad(56)
+        this.targetBackdropAngle +
+          progressiveAngleAdd * backdropBlend +
+          backdropConfig.angleSpread * backdropSignal * backdropBlend,
+        THREE.MathUtils.degToRad(20),
+        THREE.MathUtils.degToRad(60)
       );
       this.backdropSpot.penumbra = THREE.MathUtils.clamp(
-        THREE.MathUtils.lerp(this.targetBackdropPenumbra, this.backdropSmoothPenumbra, blend),
-        0.32,
-        0.92
+        THREE.MathUtils.lerp(this.targetBackdropPenumbra, this.backdropSmoothPenumbra, backdropBlend) +
+          backdropConfig.penumbraShift * backdropSignal * backdropBlend +
+          (frame.spectralRolloff - 0.5) * this.audioProfile.atmosphere.rolloffTexture * 0.08 * backdropBlend,
+        0.1,
+        1
       );
+      if (backdropConfig.aimSweep > 0.001) {
+        const sweep = backdropConfig.aimSweep * backdropBlend * bdCueGate * 0.36;
+        this.backdropTarget.position.x += Math.sin(elapsedSeconds * 0.08 + 0.7) * sweep;
+        this.backdropTarget.position.y +=
+          Math.cos(elapsedSeconds * 0.056) * sweep * 0.3;
+      }
       const dFactor = Math.min(3.2, 2.4 / Math.max(0.32, dist * dist));
       const baseP = this.targetBackdropPower * dFactor * 2.8;
-      const bdBeat = isDynamicMode ? beatPulse * 0.12 : 0;
-      const bdSilDim = THREE.MathUtils.lerp(1, 0.72, (1 - this.silhouetteMul) * blend);
+      const bdBeat = beatPulse * backdropConfig.beatFlash * atmosphere.beatStrength * 0.24;
+      const bdSilDim = THREE.MathUtils.lerp(1, 0.72, (1 - this.silhouetteMul) * backdropBlend);
+      const configuredPower = THREE.MathUtils.lerp(
+        backdropConfig.minLevel,
+        backdropConfig.maxLevel,
+        backdropSignal
+      );
+      const silhouetteConeDip = THREE.MathUtils.lerp(1, 0.55, (1 - this.silhouetteMul) * backdropBlend);
+      const profilePower = this.softLimit(
+        configuredPower + bdBeat,
+        limiter * 1.08
+      );
       this.backdropSpot.intensity =
         baseP *
-        THREE.MathUtils.lerp(1, 0.9 + this.smoothVol * 0.18 + bdBeat, blend) *
+        THREE.MathUtils.lerp(1, 0.9 + this.smoothVol * 0.18, backdropBlend) *
+        THREE.MathUtils.lerp(1, profilePower, backdropBlend) *
         bdCueGate *
-        bdSilDim;
+        bdSilDim *
+        silhouetteConeDip;
 
       if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
         this.moodTempColor
           .copy(this.moodBackdropColorA)
           .lerp(this.moodBackdropColorB, this.audioColorPhase);
-        this.backdropSpot.color.lerp(this.moodTempColor, 0.22 * blend);
+        this.backdropSpot.color.lerp(
+          this.moodTempColor,
+          THREE.MathUtils.clamp(backdropConfig.colorShift * (0.3 + backdropSignal * 0.4) * backdropBlend, 0, 0.45)
+        );
       }
     }
 

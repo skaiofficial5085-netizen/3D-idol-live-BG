@@ -204,6 +204,8 @@ export interface LuxuryStudioState {
   redLook: RedLookId;
   /** Red Studio only: hide physical fixture models while keeping lights, beams and glow. */
   redHideFixtures: boolean;
+  /** Red Studio only: independent diagonal wall/backdrop beam toggle. */
+  redLeftBeamOn: boolean;
   /** Red Studio only: overhead center-dancer spot toggle. */
   redCenterSpotOn: boolean;
   /** Red Studio only: warm floor pool follows the overhead center spot. */

@@ -20,6 +20,7 @@ import {
   getRedLookPreset,
   mapRedBackdropDistance,
   RED_AUTO_CONTRAST_MAX_DIM,
+  RED_TRIM_LIMITS,
   RedLookFixtureId,
   RedLookPresetId,
 } from './redLightingLooks';
@@ -914,7 +915,11 @@ export class RedLightingManager {
     const keyTrim = THREE.MathUtils.clamp(state.redKeyTrim ?? 1, 0.2, 1.8);
     const ambientTrim = THREE.MathUtils.clamp(state.redAmbientTrim ?? 1, 0.2, 1.8);
     const fogTrim = THREE.MathUtils.clamp(state.redFogTrim ?? 1, 0.4, 2.2);
-    const exposureTrim = THREE.MathUtils.clamp(state.redExposureTrim ?? 1, 0.75, 1.35);
+    const exposureTrim = THREE.MathUtils.clamp(
+      state.redExposureTrim ?? 1,
+      RED_TRIM_LIMITS.exposure.min,
+      RED_TRIM_LIMITS.exposure.max
+    );
 
     this.currentVibe = state.vibe;
     this.targetBgColor.set(look.background);
@@ -1933,16 +1938,16 @@ export class RedLightingManager {
       this.hemiLight.intensity *= ambMul;
       this.fog.density += ambDepthLift * 0.005 * blend;
       this.renderer.toneMappingExposure = Math.min(
-        this.targetExposure + 0.14,
-        this.renderer.toneMappingExposure + (frame.rmsEnvelope * 0.045 + beatPulse * 0.028) * blend
+        this.targetExposure + 0.035,
+        this.renderer.toneMappingExposure + (frame.rmsEnvelope * 0.012 + beatPulse * 0.012) * blend
       );
     }
 
     // 2. Group 1 — Neutral Key Light Mid % + Silhouette Break Cut!
     if (blend > 0.002 && frame && this.keyEnabled) {
       const keyGate = THREE.MathUtils.lerp(1, this.cueStates.KEY.currentInt, blend);
-      const keyMidMul = THREE.MathUtils.lerp(0.74, 1.28, this.midKeyFollow);
-      const keyBeat = isDynamicMode ? beatPulse * 0.24 : 0;
+      const keyMidMul = THREE.MathUtils.lerp(0.82, 1.14, this.midKeyFollow);
+      const keyBeat = isDynamicMode ? beatPulse * 0.1 : 0;
       const silMul = THREE.MathUtils.lerp(1, this.silhouetteMul, blend);
       this.keyLight.intensity *=
         THREE.MathUtils.lerp(1, keyMidMul + keyBeat, blend) * keyGate * silMul;
@@ -1950,7 +1955,7 @@ export class RedLightingManager {
     }
 
     // 3. Groups 2 & 4 — Hard Amber Rim + Progressive Floor/Wood Washes
-    const progressiveWashMul = THREE.MathUtils.lerp(0.45, 1.35, this.progressiveLift);
+    const progressiveWashMul = THREE.MathUtils.lerp(0.65, 1.15, this.progressiveLift);
 
     for (const f of this.fixtures) {
       const cueGate = f.cueKey
@@ -1964,8 +1969,8 @@ export class RedLightingManager {
           // Rule 4: strict ±25% Beat Bounce on foreground petal/mannequin wash
           const mul = THREE.MathUtils.clamp(
             THREE.MathUtils.lerp(1, this.cornerBeatMul, blend),
-            0.75,
-            1.25
+            0.85,
+            1.15
           );
           f.spot.intensity *= mul;
           if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
@@ -1973,13 +1978,13 @@ export class RedLightingManager {
           }
         } else if (f.id === 'woodAccent') {
           // Rule 2 (leading layer): Mid % staggered ahead of Key + Progressive Color Lift
-          const woodMul = THREE.MathUtils.lerp(0.65, 1.35, this.midColumnFollow) * progressiveWashMul;
+          const woodMul = THREE.MathUtils.lerp(0.8, 1.15, this.midColumnFollow) * progressiveWashMul;
           f.spot.intensity *= THREE.MathUtils.lerp(1, woodMul, blend);
           if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
             f.spot.color.lerp(this.moodWashColor, 0.3 * blend);
           }
         } else if (f.id === 'warmSpot') {
-          f.spot.intensity *= THREE.MathUtils.lerp(1, 0.85 + this.smoothVol * 0.36, blend);
+          f.spot.intensity *= THREE.MathUtils.lerp(1, 0.92 + this.smoothVol * 0.16, blend);
         } else if (f.id === 'rimL' || f.id === 'rimR') {
           // Group 2 — Hard Warm/Amber Rim stays iconic and bright during dark & silhouette cuts!
           const isDropPunch = frame.phase === 'drop' || this.smoothVol >= 0.72;
@@ -1988,11 +1993,11 @@ export class RedLightingManager {
             : (f.id === 'rimL') === (frame.beatCount % 2 === 0)
               ? 1
               : 0.35;
-          const rimBeat = isDynamicMode ? beatPulse * 0.42 * stereo : beatPulse * 0.14;
-          const transientSnap = frame.peakTransient * 0.28;
-          const rimMod = THREE.MathUtils.lerp(0.9, 1.24, sig) + rimBeat + transientSnap;
+          const rimBeat = isDynamicMode ? beatPulse * 0.22 * stereo : beatPulse * 0.1;
+          const transientSnap = frame.peakTransient * 0.14;
+          const rimMod = THREE.MathUtils.lerp(0.94, 1.14, sig) + rimBeat + transientSnap;
           // During Silhouette Cut, boost rim slightly for crisp backlit contour!
-          const silBoost = THREE.MathUtils.lerp(1, 1.38, (1 - this.silhouetteMul) * blend);
+          const silBoost = THREE.MathUtils.lerp(1, 1.25, (1 - this.silhouetteMul) * blend);
           f.spot.intensity *= THREE.MathUtils.lerp(1, rimMod, blend) * cueGate * silBoost;
           // Lock rim color to the look's palette (amber rims stay amber; Magenta look keeps its pink/violet rim)
           if (this.activeLookId !== 'magentaBacklight') {
@@ -2003,7 +2008,7 @@ export class RedLightingManager {
           }
         } else {
           const beatGain = isDynamicMode ? beatPulse * 0.22 : 0;
-          const mod = THREE.MathUtils.lerp(0.82, 1.22, sig) + beatGain;
+          const mod = THREE.MathUtils.lerp(0.9, 1.12, sig) + beatGain;
           f.spot.intensity *= THREE.MathUtils.lerp(1, mod, blend) * cueGate;
         }
 
@@ -2127,11 +2132,11 @@ export class RedLightingManager {
       );
       const dFactor = Math.min(3.2, 2.4 / Math.max(0.32, dist * dist));
       const baseP = this.targetBackdropPower * dFactor * 2.8;
-      const bdBeat = isDynamicMode ? beatPulse * 0.25 : 0;
+      const bdBeat = isDynamicMode ? beatPulse * 0.12 : 0;
       const bdSilDim = THREE.MathUtils.lerp(1, 0.72, (1 - this.silhouetteMul) * blend);
       this.backdropSpot.intensity =
         baseP *
-        THREE.MathUtils.lerp(1, 0.85 + this.smoothVol * 0.35 + bdBeat, blend) *
+        THREE.MathUtils.lerp(1, 0.9 + this.smoothVol * 0.18 + bdBeat, blend) *
         bdCueGate *
         bdSilDim;
 

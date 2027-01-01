@@ -50,13 +50,13 @@ export const RED_LOOK_FIXTURE_IDS: readonly RedLookFixtureId[] = [
 export const RED_FIXTURE_GAIN_MIN = 0;
 export const RED_FIXTURE_GAIN_MAX = 2;
 export const RED_COLOR_GRADE_MIN = 0;
-export const RED_COLOR_GRADE_MAX = 1.6;
+export const RED_COLOR_GRADE_MAX = 1;
 
 export const RED_TRIM_LIMITS = {
   key: { min: 0.2, max: 1.8, step: 0.05 },
   ambient: { min: 0.2, max: 1.8, step: 0.05 },
   fog: { min: 0.4, max: 2.2, step: 0.05 },
-  exposure: { min: 0.75, max: 1.35, step: 0.01 },
+  exposure: { min: 0.75, max: 1.1, step: 0.01 },
 } as const;
 
 export const RED_LEVEL_BACKDROP_SCALE: Record<LightLevel, number> = {
@@ -132,25 +132,25 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
     background: '#87060f',
     fogDensity: 0.028,
     exposure: 0.94,
-    envIntensity: 0.2,
-    ambient: { intensity: 0.5, color: '#fff4ef' },
-    hemi: { intensity: 1.12, sky: '#fff7f2', ground: '#4d0b10' },
-    key: { intensity: 1.85, color: '#f7f9fc' },
+    envIntensity: 0.16,
+    ambient: { intensity: 0.38, color: '#fff4ef' },
+    hemi: { intensity: 0.88, sky: '#fff7f2', ground: '#4d0b10' },
+    key: { intensity: 1.65, color: '#f7f9fc' },
     fixtures: {
       warmSpot: { intensity: 1.35, color: '#ffb56b' },
       fill: { intensity: 0.95, color: '#e9eefb' },
       top: { intensity: 1.72, color: '#fff8f2' },
-      centerSpot: { intensity: 6.6, color: '#fff3e4' },
+      centerSpot: { intensity: 5.6, color: '#fff3e4' },
       rimL: { intensity: 2.0, color: '#ffb257' },
       rimR: { intensity: 2.1, color: '#ffd080' },
       corner: { intensity: 1.9, color: '#ffcf9f' },
-      woodAccent: { intensity: 2.35, color: '#ffc58f' },
+      woodAccent: { intensity: 1.9, color: '#ffc58f' },
       leftBeam: { intensity: 2.2, color: '#ff3344' },
     },
     backdrop: {
       // Default overhead cone: warm orange (matches the reference HTML spotlight beam).
       color: '#ff8a3c',
-      powerLumens: 170,
+      powerLumens: 150,
       angleDeg: 40,
       penumbra: 0.68,
       distance: 3.0,
@@ -264,25 +264,25 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
     swatch: ['#ff3b45', '#8a0610'],
     background: '#900713',
     fogDensity: 0.023,
-    exposure: 1.13,
-    envIntensity: 0.28,
-    ambient: { intensity: 0.72, color: '#fff5f0' },
-    hemi: { intensity: 1.5, sky: '#fff8f3', ground: '#5a0c12' },
-    key: { intensity: 2.35, color: '#fbfbff' },
+    exposure: 1.02,
+    envIntensity: 0.22,
+    ambient: { intensity: 0.58, color: '#fff5f0' },
+    hemi: { intensity: 1.22, sky: '#fff8f3', ground: '#5a0c12' },
+    key: { intensity: 2.0, color: '#fbfbff' },
     fixtures: {
-      warmSpot: { intensity: 2.5, color: '#ffc883' },
-      fill: { intensity: 1.5, color: '#fff0e0' },
-      top: { intensity: 2.6, color: '#fff6ec' },
-      centerSpot: { intensity: 6.8, color: '#fff4e8' },
-      rimL: { intensity: 3.1, color: '#ffbf59' },
-      rimR: { intensity: 3.3, color: '#ffd27a' },
-      corner: { intensity: 2.95, color: '#ffd2a0' },
-      woodAccent: { intensity: 3.5, color: '#ffc18a' },
-      leftBeam: { intensity: 2.8, color: '#ff192b' },
+      warmSpot: { intensity: 2.1, color: '#ffc883' },
+      fill: { intensity: 1.25, color: '#fff0e0' },
+      top: { intensity: 2.1, color: '#fff6ec' },
+      centerSpot: { intensity: 5.8, color: '#fff4e8' },
+      rimL: { intensity: 2.7, color: '#ffbf59' },
+      rimR: { intensity: 2.9, color: '#ffd27a' },
+      corner: { intensity: 2.35, color: '#ffd2a0' },
+      woodAccent: { intensity: 2.55, color: '#ffc18a' },
+      leftBeam: { intensity: 2.4, color: '#ff192b' },
     },
     backdrop: {
       color: '#ff192b',
-      powerLumens: 235,
+      powerLumens: 200,
       angleDeg: 45,
       penumbra: 0.72,
       distance: 2.9,

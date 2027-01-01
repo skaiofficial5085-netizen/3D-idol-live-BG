@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Clapperboard,
   Contrast,
+  ChevronDown,
   Eye,
   EyeOff,
   Flame,
@@ -276,28 +277,84 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
   return (
     <section
       aria-label="Red Lighting Dashboard S-WORLD 001"
-      className="space-y-3 rounded-2xl border border-rose-500/25 bg-gradient-to-b from-rose-50/70 to-white/70 p-2.5 shadow-sm backdrop-blur-md dark:border-rose-400/20 dark:from-rose-950/25 dark:to-slate-800/65"
+      className="space-y-2.5 rounded-2xl border border-rose-500/25 bg-gradient-to-b from-rose-50/80 via-white/75 to-white/60 p-2.5 shadow-lg shadow-rose-950/5 backdrop-blur-md dark:border-rose-400/20 dark:from-rose-950/35 dark:via-slate-900/75 dark:to-slate-800/65 dark:shadow-black/20"
     >
-      <div className="flex items-start justify-between gap-2 px-0.5">
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-[#361018] via-[#57111e] to-[#321017] px-3 py-2.5 text-white shadow-sm">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
+          <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-100">
             <Sparkles className="h-3.5 w-3.5" />
-            Red Lighting Dashboard
+            S-WORLD 001 · LIGHT DESK
           </h3>
-          <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-            S-WORLD 001 · {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Look thủ công'} ·{' '}
+          <p className="mt-1 text-[10px] text-rose-100/70">
+            {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Look thủ công'} ·{' '}
             {LEVEL_LABEL[state.level]}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={resetManual}
-          title="Đặt lại các chỉnh tay của Red về mặc định"
-          className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-900/10 bg-white/80 px-2 py-1 text-[10px] font-semibold text-slate-600 transition-all hover:bg-white hover:text-slate-900 active:scale-[0.98] dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-        >
-          <RotateCcw className="h-3 w-3" />
-          Reset tay
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className="h-3 w-3 rounded-full ring-2 ring-white/20"
+            style={{ backgroundColor: activeConeColor }}
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            onClick={resetManual}
+            title="Đặt lại các chỉnh tay của Red về mặc định"
+            className="flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 py-1.5 text-[10px] font-semibold text-white transition-colors hover:bg-white/20 active:scale-[0.98]"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+        </div>
+      </div>
+
+      {/* Looks */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Chọn look
+          </span>
+          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+            {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Thủ công'}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {RED_LOOK_OPTIONS.map((look) => {
+            const active = state.redLook === look.id;
+            return (
+              <button
+                key={look.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => applyLook(look.id)}
+                className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
+                  active
+                    ? 'border-rose-500/60 bg-rose-600 text-white shadow-sm dark:border-rose-400/50 dark:bg-rose-600'
+                    : 'border-slate-900/8 bg-slate-100/75 text-slate-700 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
+                }`}
+              >
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-black/10 dark:ring-white/15"
+                  style={{
+                    background: `linear-gradient(135deg, ${look.swatch[0]}, ${look.swatch[1]})`,
+                  }}
+                >
+                  {look.id === 'auto' ? <Sparkles className="h-3.5 w-3.5 text-white drop-shadow" /> : null}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-bold leading-tight">{look.label}</span>
+                  <span
+                    className={`block truncate text-[10px] ${
+                      active ? 'text-rose-100' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {look.subtitle}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Quick cinematic toggles */}
@@ -381,62 +438,20 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
         </span>
       </label>
 
-      {/* Looks */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2 px-0.5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Look S-WORLD 001
-          </span>
-          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Thủ công'}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {RED_LOOK_OPTIONS.map((look) => {
-            const active = state.redLook === look.id;
-            return (
-              <button
-                key={look.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => applyLook(look.id)}
-                className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
-                  active
-                    ? 'border-rose-500/60 bg-rose-600 text-white shadow-sm dark:border-rose-400/50 dark:bg-rose-600'
-                    : 'border-slate-900/8 bg-slate-100/75 text-slate-700 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
-                }`}
-              >
-                <span
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-black/10 dark:ring-white/15"
-                  style={{
-                    background: `linear-gradient(135deg, ${look.swatch[0]}, ${look.swatch[1]})`,
-                  }}
-                >
-                  {look.id === 'auto' ? <Sparkles className="h-3.5 w-3.5 text-white drop-shadow" /> : null}
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-bold leading-tight">{look.label}</span>
-                  <span
-                    className={`block truncate text-[10px] ${
-                      active ? 'text-rose-100' : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {look.subtitle}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Cone & contrast */}
-      <div className="space-y-2 rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
-        <div className="flex items-center justify-between gap-2">
+      <details className="group rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="flex items-center gap-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-100">
             <Focus className="h-3.5 w-3.5 text-rose-600 dark:text-rose-300" />
             Nón sáng &amp; Tương phản
           </span>
+          <span className="ml-auto text-[9px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+            {state.redConeManual ? 'Thủ công' : 'Theo look'}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-open:rotate-180 dark:text-slate-500" />
+        </summary>
+        <div className="mt-2 space-y-2">
+          <div className="flex justify-end">
           <button
             type="button"
             aria-pressed={!state.redConeManual}
@@ -449,7 +464,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
           >
             {!state.redConeManual ? 'Nón theo look' : 'Nón thủ công'}
           </button>
-        </div>
+          </div>
         <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
           {state.redConeManual
             ? 'Đang dùng thông số nón bên dưới, kể cả khi look ở chế độ Tự động.'
@@ -591,18 +606,23 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
             onChange={(value) => updateTrim('redExposureTrim', value)}
           />
         </div>
-      </div>
+        </div>
+      </details>
 
       {/* Per-fixture controls */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2 px-0.5">
+      <details className="group rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Từng đèn S-WORLD 001
           </span>
-          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            Bật/tắt · cường độ · màu
+          <span className="ml-auto text-[9px] font-medium text-slate-400 dark:text-slate-500">
+            {RED_FIXTURE_ROWS.length} kênh
           </span>
-        </div>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-open:rotate-180 dark:text-slate-500" />
+        </summary>
+        <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+          Bật/tắt · cường độ · màu
+        </p>
         <div className="space-y-1.5">
           {RED_FIXTURE_ROWS.map((row) => {
             const Icon = row.icon;
@@ -708,7 +728,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
             );
           })}
         </div>
-      </div>
+      </details>
     </section>
   );
 };

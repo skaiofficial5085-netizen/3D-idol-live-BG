@@ -10,6 +10,7 @@ import { AudioAnalysisFrame, AudioLightId, AudioSyncProfile, LuxuryStudioState }
 import { AudioAnalyzer } from '../audio/AudioAnalyzer';
 import { buildFullStudioScene, FullStudioSceneComponents } from '../scene/GreekStudioScene';
 import { LightingManager } from '../scene/LightingManager';
+import { RED_COLOR_GRADE_MAX } from '../scene/redLightingLooks';
 import {
   applyRedStudioRefProjection,
   buildRedLivestreamStudioScene,
@@ -46,12 +47,12 @@ const RED_COLOR_GRADE_SHADER = {
 
       // Filmic S-curve: deeper blacks and punchier highlights without clipping.
       vec3 sCurve = c * c * (3.0 - 2.0 * c);
-      c = mix(c, sCurve, 0.55);
+      c = mix(c, sCurve, 0.42);
 
       // Push saturation so crimson walls, magenta petals and red wood pop.
       // Kept moderate so the rust-brown studio backdrop keeps its texture.
       float luma = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(vec3(luma), c, 1.24);
+      c = mix(vec3(luma), c, 1.14);
 
       // Selective red/magenta richness: strengthen warm dominant colours while
       // keeping magenta petals vivid (high red + high blue, low green).
@@ -66,11 +67,11 @@ const RED_COLOR_GRADE_SHADER = {
       float tonedLuma = dot(c, vec3(0.299, 0.587, 0.114));
       float highMask = smoothstep(0.76, 1.0, tonedLuma);
       vec3 crimsonMid = vec3(
-        c.r * 1.03 + 0.008,
+        c.r * 1.01 + 0.004,
         c.g * 0.87 + 0.003,
         c.b * mix(0.82, 1.05, magentaDom)
       );
-      vec3 creamHigh = vec3(c.r * 1.03 + 0.005, c.g * 0.98 + 0.002, c.b * 0.93);
+      vec3 creamHigh = vec3(c.r * 1.01 + 0.002, c.g * 0.98 + 0.002, c.b * 0.93);
       c = mix(crimsonMid, creamHigh, highMask * 0.56);
 
       // Deep burgundy shadows with a hint of red, never flat grey.
@@ -83,7 +84,7 @@ const RED_COLOR_GRADE_SHADER = {
       c = max(c - 0.014, 0.0);
       c = pow(clamp(c, 0.0, 1.0), vec3(1.07));
 
-      vec3 graded = mix(src, c, clamp(uStrength, 0.0, 1.6));
+      vec3 graded = mix(src, c, clamp(uStrength, 0.0, 1.0));
       gl_FragColor = vec4(graded, texel.a);
     }
   `,
@@ -121,7 +122,7 @@ interface StudioCanvasProps {
 function currentRedGradeStrength(state: LuxuryStudioState): number {
   if (!state.redColorGrade) return 0;
   const value = state.redColorGradeStrength;
-  return Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1.6) : 1;
+  return Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, RED_COLOR_GRADE_MAX) : 1;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -287,7 +288,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           Math.max(2, Math.round(initialWidth * 0.5)),
           Math.max(2, Math.round(initialHeight * 0.5))
         ),
-        isRedStudio ? 0.05 : 0.045,
+        isRedStudio ? 0.035 : 0.045,
         isRedStudio ? 0.62 : 0.35,
         isRedStudio ? 2.15 : 2.25
       );
@@ -462,7 +463,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       if (composer && bloomPass) {
         bloomPass.strength = isRedStudio
-          ? 0.055 + lightingManager.getBloomPulse() * 0.105
+          ? 0.035 + lightingManager.getBloomPulse() * 0.05
           : 0.045 + lightingManager.getBloomPulse() * 0.085;
         if (redColorGradePass) {
           redColorGradePass.uniforms.uStrength.value = currentRedGradeStrength(currentState);

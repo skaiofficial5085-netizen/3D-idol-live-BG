@@ -129,7 +129,8 @@ const QUICK_TOGGLES: {
     | 'redColorGrade'
     | 'lightBeamsOn'
     | 'shadowsEnabled'
-    | 'redCenterSpotOn';
+    | 'redCenterSpotOn'
+    | 'redCenterFloorWashOn';
   label: string;
   desc: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -141,6 +142,7 @@ const QUICK_TOGGLES: {
   { key: 'lightBeamsOn', label: 'Tia sáng', desc: 'Volumetric beams', icon: SlidersHorizontal },
   { key: 'shadowsEnabled', label: 'Bóng đổ', desc: 'Đổ bóng thời gian thực', icon: Sun },
   { key: 'redCenterSpotOn', label: 'Đỉnh rọi giữa', desc: 'Đèn rọi đỉnh trung tâm', icon: Focus },
+  { key: 'redCenterFloorWashOn', label: 'Hắt sàn đèn đỉnh', desc: 'Pool ấm theo đèn đỉnh', icon: Lamp },
 ];
 
 function getActiveConeColor(state: LuxuryStudioState): string {
@@ -265,6 +267,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
       redColorGrade: true,
       redColorGradeStrength: 1,
       redCenterSpotOn: true,
+      redCenterFloorWashOn: true,
       redConeManual: false,
       autoCycleOn: false,
     }));

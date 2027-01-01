@@ -52,7 +52,8 @@ const RED_COLOR_GRADE_SHADER = {
       // Push saturation so crimson walls, magenta petals and red wood pop.
       // Kept moderate so the rust-brown studio backdrop keeps its texture.
       float luma = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(vec3(luma), c, 1.14);
+      float saturation = mix(1.14, 1.04, smoothstep(0.55, 0.95, luma));
+      c = mix(vec3(luma), c, saturation);
 
       // Selective red/magenta richness: strengthen warm dominant colours while
       // keeping magenta petals vivid (high red + high blue, low green).
@@ -71,7 +72,7 @@ const RED_COLOR_GRADE_SHADER = {
         c.g * 0.87 + 0.003,
         c.b * mix(0.82, 1.05, magentaDom)
       );
-      vec3 creamHigh = vec3(c.r * 1.01 + 0.002, c.g * 0.98 + 0.002, c.b * 0.93);
+      vec3 creamHigh = vec3(c.r * 1.005 + 0.001, c.g * 0.985 + 0.002, c.b * 0.95);
       c = mix(crimsonMid, creamHigh, highMask * 0.56);
 
       // Deep burgundy shadows with a hint of red, never flat grey.

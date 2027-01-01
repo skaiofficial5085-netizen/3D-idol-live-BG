@@ -213,6 +213,11 @@ export class RedLightingManager {
   private readonly keyLight: THREE.DirectionalLight;
 
   private readonly fixtures: RedPhysicalFixture[] = [];
+  private readonly floorWashSpot: THREE.SpotLight;
+  private readonly floorWashTarget = new THREE.Object3D();
+  private readonly floorWashAmber = new THREE.Color('#ffb66b');
+  private readonly floorWashColor = new THREE.Color();
+  private floorWashEnabled = true;
 
   // Group 3: Overhead Tight Backdrop Cone Spot (Barn Doors aimed straight down at S-WORLD 001)
   private readonly backdropRig = new THREE.Group();
@@ -448,6 +453,20 @@ export class RedLightingManager {
       RED_STUDIO_LIGHT_RIG_POSITION.z
     );
     this.stage.add(this.lightRig);
+
+    this.floorWashSpot = new THREE.SpotLight(
+      this.floorWashAmber,
+      0,
+      10,
+      Math.PI / 7,
+      0.9,
+      1.4
+    );
+    this.floorWashSpot.position.set(0.08, 4.35, 0.25);
+    this.floorWashTarget.position.set(0.08, 0.025, 1.05);
+    this.floorWashSpot.target = this.floorWashTarget;
+    this.floorWashSpot.visible = false;
+    this.lightRig.add(this.floorWashSpot, this.floorWashTarget);
 
     // Group 5: Ambient / Hemisphere (controls Open High-Key vs Deep Void Solo contrast)
     this.ambientLight = new THREE.AmbientLight(
@@ -1087,6 +1106,7 @@ export class RedLightingManager {
     this.showBeams = state.lightBeamsOn;
     this.autoCycleOn = state.autoCycleOn;
     this.fixturesHidden = state.redHideFixtures !== false;
+    this.floorWashEnabled = state.redCenterFloorWashOn !== false;
     this.autoContrastEnabled = state.redAutoContrast !== false;
     this.renderer.shadowMap.enabled = state.shadowsEnabled;
     this.keyLight.castShadow = state.shadowsEnabled;
@@ -2078,6 +2098,23 @@ export class RedLightingManager {
       const coneRad = Math.tan(f.spot.angle) * coneLen * (0.68 + trailBlur * 0.18);
       f.coneMesh.scale.set(coneRad, coneRad, coneLen);
     }
+
+    const centerSpot = this.fixtures.find((f) => f.id === 'centerSpot');
+    const floorIntensity =
+      this.floorWashEnabled && centerSpot?.spot.visible
+        ? Math.min(2.2, centerSpot.spot.intensity * 0.4)
+        : 0;
+    this.floorWashSpot.intensity = THREE.MathUtils.damp(
+      this.floorWashSpot.intensity,
+      floorIntensity,
+      3.5,
+      Math.max(0, deltaSeconds)
+    );
+    if (centerSpot) {
+      this.floorWashColor.copy(centerSpot.spot.color).lerp(this.floorWashAmber, 0.42);
+      this.floorWashSpot.color.copy(this.floorWashColor);
+    }
+    this.floorWashSpot.visible = this.floorWashSpot.intensity > 0.004;
 
     // The beam is tied to the centre overhead spot; fade it smoothly in/out.
     if (this.htmlSpot) {

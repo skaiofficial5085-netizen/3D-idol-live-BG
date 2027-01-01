@@ -208,6 +208,8 @@ export interface LuxuryStudioState {
   redHideFixtures: boolean;
   /** Red Studio only: overhead center-dancer spot, only active when overall level is `dark`. */
   redCenterSpotOn: boolean;
+  /** Red Studio only: warm floor pool follows the overhead center spot. */
+  redCenterFloorWashOn: boolean;
   /** Red Studio only: keep the cone on the active look instead of manual backdrop controls. */
   redConeManual: boolean;
   /** Red Studio only: auto-dim ambient/hemi when the overhead cone gets bright. */

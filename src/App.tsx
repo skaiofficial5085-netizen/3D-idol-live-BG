@@ -47,6 +47,7 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   redLook: 'auto',
   redHideFixtures: true,
   redCenterSpotOn: true,
+  redCenterFloorWashOn: true,
   redConeManual: false,
   redAutoContrast: true,
   redCinematicFx: true,
@@ -328,6 +329,10 @@ function loadPersistedStudioState(): LuxuryStudioState {
     redCenterSpotOn: readOptionalBoolean(
       'redCenterSpotOn',
       INITIAL_STUDIO_STATE.redCenterSpotOn
+    ),
+    redCenterFloorWashOn: readOptionalBoolean(
+      'redCenterFloorWashOn',
+      INITIAL_STUDIO_STATE.redCenterFloorWashOn
     ),
     redConeManual: readOptionalBoolean('redConeManual', INITIAL_STUDIO_STATE.redConeManual),
     redAutoContrast: readOptionalBoolean(

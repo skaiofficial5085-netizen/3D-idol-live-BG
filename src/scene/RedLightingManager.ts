@@ -20,6 +20,7 @@ import {
   getRedLookPreset,
   mapRedBackdropDistance,
   RED_AUTO_CONTRAST_MAX_DIM,
+  RED_LEFT_BACKDROP_BEAM,
   RED_TRIM_LIMITS,
   RedLookFixtureId,
   RedLookPresetId,
@@ -28,6 +29,7 @@ import {
 type RedCueKey = 'KEY' | 'FILL' | 'TOP' | 'RIM_L' | 'RIM_R' | 'BACKDROP';
 
 const RED_CUE_KEYS: readonly RedCueKey[] = ['KEY', 'FILL', 'TOP', 'RIM_L', 'RIM_R', 'BACKDROP'];
+const LEFT_BACKDROP_FADE_DURATION_MS = 3000;
 
 interface RedCueState {
   currentInt: number;
@@ -106,7 +108,7 @@ const MOOD_PALETTES = {
   retroGold: { backdrop: 0xfbbf24, wash: 0xd97706 },
   hiphopPink: { backdrop: 0xdb2777, wash: 0xd946ef },
   hiphopPurple: { backdrop: 0xa855f7, wash: 0xc026d3 },
-  climaxCrimson: { backdrop: 0xdc2626, wash: 0xffc184 },
+  climaxCrimson: { backdrop: 0xa94431, wash: 0xffd09a },
 } as const;
 
 const RED_VOLUMETRIC_VERTEX_SHADER = /* glsl */ `
@@ -351,6 +353,10 @@ export class RedLightingManager {
   private audioSensitivity = 1;
   private audioSmoothing = 58;
   private audioActive = false;
+  private leftBeamAudioMix = 0;
+  private leftBeamAudioMixStart = 0;
+  private leftBeamAudioMixTarget = 0;
+  private leftBeamAudioMixStartTime = 0;
   private audioBlend = 0;
   private audioBlendStart = 0;
   private audioBlendTarget = 0;
@@ -582,9 +588,10 @@ export class RedLightingManager {
       phase: 4.5,
     });
 
-    // Group 4: Floor & Wood Accent Washes (low grazing spots for scaffolding & magenta petals)
-    //   - corner: left side wash illuminating table, mannequin & foreground petals (±25% beat bounce)
-    //   - woodAccent: right low grazing wash lighting rear wooden scaffolding (Mid % staggered ahead of Key)
+    // Group 4: Floor and wood accents, kept separate from the main key light.
+    //   - corner: foreground wash for the table and petals
+    //   - woodAccent: soft wash across the rear scaffolding
+    //   - woodRim: warm grazing light for the frame edges
     this.createFixture({
       id: 'corner',
       audioId: 'corner',
@@ -609,18 +616,30 @@ export class RedLightingManager {
       isSoftbox: false,
       phase: 2.8,
     });
+    this.createFixture({
+      id: 'woodRim',
+      audioId: 'columns',
+      pos: [-2.35, 3.15, 0.35],
+      target: [-1.05, 2.15, -2.55],
+      color: initialLook.fixtures.woodRim.color,
+      intensity: initialLook.fixtures.woodRim.intensity,
+      angle: Math.PI / 7.5,
+      penumbra: 0.7,
+      isSoftbox: false,
+      phase: 3.4,
+    });
 
     // Group 4b: Greek-style left-corner diagonal spot behind the red wall,
     // following the same cone controls (color, power, angle, penumbra, distance).
     this.createFixture({
       id: 'leftBeam',
       audioId: 'corner',
-      pos: [-2.15, 4.55, RED_STUDIO_WALL_Z - 0.72],
-      target: [0.55, 1.05, 0.35],
-      color: initialLook.backdrop.color,
+      pos: [-2.15, 4.55, RED_STUDIO_WALL_Z - RED_LEFT_BACKDROP_BEAM.distance],
+      target: [-2.15, 2.15, RED_STUDIO_WALL_Z + 0.04],
+      color: RED_LEFT_BACKDROP_BEAM.color,
       intensity: initialLook.fixtures.leftBeam.intensity,
-      angle: Math.PI / 6,
-      penumbra: 0.64,
+      angle: THREE.MathUtils.degToRad(RED_LEFT_BACKDROP_BEAM.angleDeg),
+      penumbra: RED_LEFT_BACKDROP_BEAM.penumbra,
       isSoftbox: false,
       phase: 1.15,
     });
@@ -992,7 +1011,8 @@ export class RedLightingManager {
       rimR: state.rimLightOn,
       corner: state.leftCornerLightOn,
       woodAccent: state.columnLightsOn,
-      leftBeam: state.backdropLightOn && bdPowerLumens > 1,
+      woodRim: state.woodRimOn,
+      leftBeam: state.backdropLightOn,
     };
     const washTintByFixture: Partial<Record<RedLookFixtureId, number>> = {
       warmSpot: vibe.warmSpot,
@@ -1022,19 +1042,48 @@ export class RedLightingManager {
       }
     }
 
-    // Left-corner diagonal beam mirrors the backdrop cone settings (color/power/angle/penumbra)
+    // The left backdrop beam has its own warm, broad preset and only follows active music.
     const leftBeam = this.fixtures.find((f) => f.id === 'leftBeam');
     if (leftBeam) {
       const beamGain = THREE.MathUtils.clamp(gains?.leftBeam ?? 1, 0, 2);
-      leftBeam.targetIntensity = enabled.leftBeam ? this.targetBackdropPower * 0.95 * beamGain : 0;
-      leftBeam.baseAngle = this.targetBackdropAngle;
-      leftBeam.basePenumbra = this.targetBackdropPenumbra;
+      const normalizedPower = THREE.MathUtils.clamp(
+        RED_LEFT_BACKDROP_BEAM.powerLumens / 100,
+        0,
+        12
+      );
+      leftBeam.targetIntensity = enabled.leftBeam
+        ? Math.max(0.8, normalizedPower * 1.45) * levelScale.backdrop * beamGain
+        : 0;
+      leftBeam.baseAngle = THREE.MathUtils.degToRad(RED_LEFT_BACKDROP_BEAM.angleDeg);
+      leftBeam.basePenumbra = RED_LEFT_BACKDROP_BEAM.penumbra;
       const beamTint = tints?.leftBeam;
       if (beamTint && /^#[0-9a-f]{6}$/i.test(beamTint)) {
         leftBeam.targetColor.set(beamTint);
       } else {
-        leftBeam.targetColor.set(bdColor);
+        leftBeam.targetColor.set(RED_LEFT_BACKDROP_BEAM.color);
       }
+    }
+  }
+
+  private updateLeftBeamAudioMix(nowMs: number) {
+    const musicIsAudible = this.audioActive && this.audioFrameSnapshot.energy > 0;
+    const target = musicIsAudible && this.backdropEnabled ? 1 : 0;
+    const progress = THREE.MathUtils.clamp(
+      (nowMs - this.leftBeamAudioMixStartTime) / LEFT_BACKDROP_FADE_DURATION_MS,
+      0,
+      1
+    );
+    const easedProgress = progress * progress * (3 - 2 * progress);
+    this.leftBeamAudioMix = THREE.MathUtils.lerp(
+      this.leftBeamAudioMixStart,
+      this.leftBeamAudioMixTarget,
+      easedProgress
+    );
+
+    if (target !== this.leftBeamAudioMixTarget) {
+      this.leftBeamAudioMixStart = this.leftBeamAudioMix;
+      this.leftBeamAudioMixTarget = target;
+      this.leftBeamAudioMixStartTime = nowMs;
     }
   }
 
@@ -1102,6 +1151,7 @@ export class RedLightingManager {
     this.ambientEnabled = state.ambientLightOn;
     this.keyEnabled = state.keyLightOn;
     this.backdropEnabled = state.backdropLightOn;
+    this.updateLeftBeamAudioMix(performance.now());
     this.shadowsEnabled = state.shadowsEnabled;
     this.showBeams = state.lightBeamsOn;
     this.autoCycleOn = state.autoCycleOn;
@@ -1147,11 +1197,9 @@ export class RedLightingManager {
     const fastDarkCut =
       wasInitialized && state.level === 'dark' && this.lastObservedLevel !== 'dark';
     if (lookControlChanged || lookChanged) {
-      // Crisp but smooth reveal cuts between looks (matches the reference videos).
-      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs * 0.5, 380, 900);
+      this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs * 0.72, 650, 1300);
     } else if (fastDarkCut) {
-      // S-WORLD 001: Switching straight from bright/medium -> dark uses a punchy cut.
-      this.transitionDurationMs = Math.min(420, Math.max(220, state.fadeDurationMs * 0.3));
+      this.transitionDurationMs = Math.min(900, Math.max(520, state.fadeDurationMs * 0.45));
     } else {
       this.transitionDurationMs = THREE.MathUtils.clamp(state.fadeDurationMs, 100, 5000);
     }
@@ -1235,7 +1283,10 @@ export class RedLightingManager {
       this.audioFrameSnapshot.energy = frame.energy;
       this.audioFrameSnapshot.phase = frame.phase;
       this.audioFrame = this.audioFrameSnapshot;
+    } else {
+      this.audioFrameSnapshot.energy = 0;
     }
+    this.updateLeftBeamAudioMix(nowMs);
     this.audioSensitivity = THREE.MathUtils.clamp(sensitivity, 0.5, 2.5);
     this.audioSmoothing = THREE.MathUtils.clamp(smoothing, 0, 100);
 
@@ -1320,31 +1371,18 @@ export class RedLightingManager {
   }
 
   private resolveMoodColors(frame: AudioAnalysisFrame) {
-    // Map S-WORLD 001 Section 3 Emotional Table dynamically during music playback
+    // Keep music-driven color changes within the warm stage palette.
     if (frame.phase === 'drop' || this.smoothVol >= 0.74) {
-      // Dramatic Climax / Allure → Vivid Crimson Red
       this.moodBackdropColorA.setHex(MOOD_PALETTES.climaxCrimson.backdrop);
       this.moodBackdropColorB.setHex(MOOD_PALETTES.climaxCrimson.wash);
       this.moodWashColor.setHex(MOOD_PALETTES.climaxCrimson.wash);
-    } else if (this.currentVibe === 'cool' || frame.spectralCentroid < 0.34) {
-      // Ancient / Mystical → Deep Blue ↔ Cold Violet
-      this.moodBackdropColorA.setHex(MOOD_PALETTES.ancientBlue.backdrop);
-      this.moodBackdropColorB.setHex(MOOD_PALETTES.ancientViolet.backdrop);
-      this.moodWashColor.setHex(MOOD_PALETTES.ancientBlue.wash);
-    } else if (this.currentVibe === 'sunset' || frame.phase === 'groove') {
-      // Upbeat / Hip-Hop → Magenta Pink ↔ Neon Violet
-      this.moodBackdropColorA.setHex(MOOD_PALETTES.hiphopPink.backdrop);
-      this.moodBackdropColorB.setHex(MOOD_PALETTES.hiphopPurple.backdrop);
-      this.moodWashColor.setHex(MOOD_PALETTES.hiphopPink.wash);
     } else if (this.currentVibe === 'warm' || frame.phase === 'build') {
-      // Lyrical / Retro → Amber Orange ↔ Gold
       this.moodBackdropColorA.setHex(MOOD_PALETTES.retroAmber.backdrop);
       this.moodBackdropColorB.setHex(MOOD_PALETTES.retroGold.backdrop);
       this.moodWashColor.setHex(MOOD_PALETTES.retroAmber.wash);
     } else {
-      // Opening / Idle High-Key → Natural Deep Crimson + Neutral Warm Wood Wash
       this.moodBackdropColorA.setHex(MOOD_PALETTES.idleCrimson.backdrop);
-      this.moodBackdropColorB.setHex(MOOD_PALETTES.climaxCrimson.backdrop);
+      this.moodBackdropColorB.setHex(MOOD_PALETTES.retroAmber.backdrop);
       this.moodWashColor.setHex(MOOD_PALETTES.idleCrimson.wash);
     }
   }
@@ -1374,60 +1412,13 @@ export class RedLightingManager {
     }
 
     const frame = this.audioFrame;
-    const preset = this.audioProfile.preset;
     const phase = frame.phase;
     const energy = THREE.MathUtils.clamp(frame.energy * 0.55 + this.smoothVol * 0.45, 0, 1);
-    const beatCount = Math.max(0, frame.beatCount);
-    let target: RedLookPresetId;
-    let durationMs: number;
-    let cooldownMs: number;
-
-    if (preset === 'cinematicContrast') {
-      // Êm dịu: slow cinematic look progression on 8-beat phrases.
-      durationMs = 1100;
-      cooldownMs = 1500;
-      if (phase === 'drop') {
-        target = 'fullStageReveal';
-      } else if (phase === 'groove') {
-        target = Math.floor(beatCount / 8) % 3 === 0 ? 'magentaBacklight' : 'highKeyCrimson';
-      } else if (phase === 'build') {
-        target = Math.floor(beatCount / 8) % 2 === 0 ? 'amberRimDark' : 'blackoutBlueCone';
-      } else {
-        target = energy > 0.34 ? 'highKeyCrimson' : 'amberRimDark';
-      }
-    } else if (preset === 'stageGroove') {
-      // Linh hoạt: punchy reference-video cuts on bars, full reveal on drops.
-      durationMs = phase === 'drop' ? 380 : 520;
-      cooldownMs = phase === 'drop' ? 300 : 560;
-      if (phase === 'drop') {
-        const bar = Math.floor(beatCount / 4) % 3;
-        target =
-          bar === 1 ? 'blackoutBlueCone' : bar === 2 ? 'magentaBacklight' : 'fullStageReveal';
-      } else if (phase === 'build') {
-        target = Math.floor(beatCount / 4) % 2 === 0 ? 'amberRimDark' : 'magentaBacklight';
-      } else if (phase === 'groove') {
-        const bar = Math.floor(beatCount / 8) % 3;
-        target = bar === 0 ? 'highKeyCrimson' : bar === 1 ? 'fullStageReveal' : 'magentaBacklight';
-      } else {
-        target = energy > 0.4 ? 'highKeyCrimson' : 'amberRimDark';
-      }
-    } else {
-      // Mặc định: keep signature High-key Crimson, cut to dark interludes on
-      // builds and open into full crimson stage reveals on drops.
-      durationMs = 700;
-      cooldownMs = 850;
-      if (phase === 'drop') {
-        target = 'fullStageReveal';
-      } else if (phase === 'build') {
-        target =
-          Math.floor(beatCount / 8) % 2 === 0 ? 'amberRimDark' : 'highKeyCrimson';
-      } else if (phase === 'groove') {
-        const bar = Math.floor(beatCount / 8) % 4;
-        target = bar === 3 ? 'magentaBacklight' : bar === 1 ? 'fullStageReveal' : 'highKeyCrimson';
-      } else {
-        target = energy > 0.3 ? 'highKeyCrimson' : 'amberRimDark';
-      }
-    }
+    const revealThreshold = this.activeLookId === 'fullStageReveal' ? 0.58 : 0.78;
+    const target: RedLookPresetId =
+      phase === 'drop' || energy >= revealThreshold ? 'fullStageReveal' : 'highKeyCrimson';
+    const durationMs = 1050;
+    const cooldownMs = 1200;
 
     const phaseChanged = phase !== this.lastAutoLookPhase;
     const cooldownElapsed = nowMs - this.lastAutoLookSwitchMs >= cooldownMs;
@@ -2003,6 +1994,10 @@ export class RedLightingManager {
           if (this.audioProfile.preset !== 'luxuryBright' && !focusedLook) {
             f.spot.color.lerp(this.moodWashColor, 0.3 * blend);
           }
+        } else if (f.id === 'woodRim') {
+          const edgeLift = THREE.MathUtils.lerp(0.94, 1.1, this.midColumnFollow);
+          const gentleBeat = isDynamicMode ? beatPulse * 0.04 : 0;
+          f.spot.intensity *= THREE.MathUtils.lerp(1, edgeLift + gentleBeat, blend) * cueGate;
         } else if (f.id === 'warmSpot') {
           f.spot.intensity *= THREE.MathUtils.lerp(1, 0.92 + this.smoothVol * 0.16, blend);
         } else if (f.id === 'rimL' || f.id === 'rimR') {
@@ -2034,14 +2029,19 @@ export class RedLightingManager {
 
         // Gentle secondary angle drift + soft blur trail in Linh hoạt
         if (isDynamicMode) {
-          const speed = f.id === 'corner' ? 0.24 : f.id === 'woodAccent' ? 0.18 : 0.2;
-          const amp = f.id === 'corner' ? 0.24 : 0.18;
+          const speed =
+            f.id === 'corner' ? 0.24 : f.id === 'woodAccent' ? 0.18 : f.id === 'woodRim' ? 0.12 : 0.2;
+          const amp = f.id === 'woodRim' ? 0.06 : f.id === 'corner' ? 0.24 : 0.18;
           f.targetObj.position.x += Math.sin(elapsedSeconds * speed + f.phase) * amp * blend * cueGate;
           f.targetObj.position.y +=
             Math.cos(elapsedSeconds * speed * 0.72 + f.phase) * amp * 0.42 * blend * cueGate;
           trailBlur = Math.abs(Math.cos(elapsedSeconds * speed + f.phase)) * blend * cueGate;
           f.spot.penumbra = THREE.MathUtils.clamp(f.basePenumbra + trailBlur * 0.12, 0.22, 1);
         }
+      }
+
+      if (f.id === 'leftBeam') {
+        f.spot.intensity *= this.leftBeamAudioMix;
       }
 
       // Low-pass filter intensity/color so every cue, transition and audio pulse

@@ -158,17 +158,16 @@ export function buildRedLivestreamStudioScene(options: {
   const X = (sx: number, z: number) => ((sx - 48 - ref.cx) * z) / ref.f;
   const Y = (sy: number, z: number) => ref.camH - ((sy - 481 - ref.cy) * z) / ref.f;
 
-  const woods = ['#b8602c', '#c56a30', '#a85427', '#cf7636'].map(
+  const woods = ['#80563e', '#926248', '#704a34', '#a36f4f'].map(
     (b) =>
       new THREE.MeshStandardMaterial({
         map: woodTexture(b),
-        roughness: 0.42,
+        roughness: 0.72,
         metalness: 0,
       })
   );
-  // HTML wood grade: gain [0.92, 0.95, 1.05], offset [-5, -5, 6] / 255.
-  const woodGain = new THREE.Vector3(0.92, 0.95, 1.05);
-  const woodOff = new THREE.Vector3(-5 / 255, -5 / 255, 6 / 255);
+  const woodGain = new THREE.Vector3(0.94, 1.02, 0.86);
+  const woodOff = new THREE.Vector3(-2 / 255, 0, -4 / 255);
   woods.forEach((mat) => {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.gain = { value: woodGain };

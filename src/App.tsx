@@ -48,6 +48,7 @@ const INITIAL_STUDIO_STATE: LuxuryStudioState = {
   redHideFixtures: true,
   redCenterSpotOn: true,
   redCenterFloorWashOn: true,
+  woodRimOn: true,
   redConeManual: false,
   redAutoContrast: true,
   redCinematicFx: true,
@@ -100,13 +101,13 @@ const DEFAULT_STUDIO_TEXT_MAP: StudioOverlayTextMap = {
     posY: 13,
   },
   redLivestream: {
-    eyebrow: 'Luxury 3D Studio Stage',
-    heading: 'S - W O R L D   0 0 1',
+    eyebrow: '',
+    heading: 'S-WORLD 001',
     font: 'cinzel',
     eyebrowSize: 12,
-    headingSize: 64,
+    headingSize: 54,
     posX: 50,
-    posY: 13,
+    posY: 9,
   },
 };
 
@@ -334,6 +335,7 @@ function loadPersistedStudioState(): LuxuryStudioState {
       'redCenterFloorWashOn',
       INITIAL_STUDIO_STATE.redCenterFloorWashOn
     ),
+    woodRimOn: readOptionalBoolean('woodRimOn', INITIAL_STUDIO_STATE.woodRimOn),
     redConeManual: readOptionalBoolean('redConeManual', INITIAL_STUDIO_STATE.redConeManual),
     redAutoContrast: readOptionalBoolean(
       'redAutoContrast',
@@ -471,12 +473,23 @@ function loadPersistedStudioTexts(): StudioOverlayTextMap {
     if (serializedV2) {
       const parsed: unknown = JSON.parse(serializedV2);
       if (isRecord(parsed)) {
+        const redLivestream = sanitizeStudioTextEntry(
+          parsed.redLivestream,
+          DEFAULT_STUDIO_TEXT_MAP.redLivestream
+        );
+        const isUnmodifiedRedDefault =
+          redLivestream.eyebrow === 'Luxury 3D Studio Stage' &&
+          redLivestream.heading === 'S - W O R L D   0 0 1' &&
+          redLivestream.font === 'cinzel' &&
+          redLivestream.eyebrowSize === 12 &&
+          redLivestream.headingSize === 64 &&
+          redLivestream.posX === 50 &&
+          redLivestream.posY === 13;
         return {
           greek: sanitizeStudioTextEntry(parsed.greek, DEFAULT_STUDIO_TEXT_MAP.greek),
-          redLivestream: sanitizeStudioTextEntry(
-            parsed.redLivestream,
-            DEFAULT_STUDIO_TEXT_MAP.redLivestream
-          ),
+          redLivestream: isUnmodifiedRedDefault
+            ? DEFAULT_STUDIO_TEXT_MAP.redLivestream
+            : redLivestream,
         };
       }
     }
@@ -1019,7 +1032,8 @@ export default function App() {
         )}
 
         {!allUiHidden && titleVisible && (activeStudioText.eyebrow || activeStudioText.heading) && (() => {
-          const lightInk = studioState.level === 'dark';
+          const lightInk =
+            studioState.level === 'dark' || studioState.activeScene === 'redLivestream';
           const fontFamily = STUDIO_TEXT_FONT_FAMILIES[activeStudioText.font];
           const align =
             activeStudioText.posX < 34

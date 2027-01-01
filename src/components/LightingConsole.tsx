@@ -3,11 +3,11 @@ import {
   Aperture,
   Camera,
   Clapperboard,
+  ChevronDown,
   Contrast,
   Download,
   EyeOff,
   Flame,
-  Flower2,
   Focus,
   Lamp,
   Landmark,
@@ -26,7 +26,6 @@ import {
   SunDim,
   SunMedium,
   Type,
-  User,
   X,
 } from 'lucide-react';
 import { AudioAnalyzer } from '../audio/AudioAnalyzer';
@@ -150,29 +149,6 @@ const SCENE_OPTIONS: {
   { id: 'greek', label: 'Greek Studio', subtitle: 'Cột Hy Lạp', icon: Landmark },
   { id: 'redLivestream', label: 'Studio Nền Đỏ', subtitle: 'Livestream 3D', icon: Clapperboard },
 ];
-
-type RedPropToggleKey = 'redPetalsOn' | 'redRugOn' | 'redDummyOn';
-
-const RED_PROP_TILES: {
-  key: RedPropToggleKey;
-  label: string;
-  subtitle: string;
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { key: 'redPetalsOn', label: 'Cánh hoa', subtitle: 'Petals', icon: Flower2 },
-  { key: 'redRugOn', label: 'Thảm', subtitle: 'Rug', icon: LayoutGrid },
-  { key: 'redDummyOn', label: 'Ma-nơ-canh', subtitle: 'Model', icon: User },
-];
-
-const RED_SCENE_TILE_OVERRIDES: Partial<
-  Record<LightToggleKey, Pick<LightTileConfig, 'label' | 'subtitle'>>
-> = {
-  leftCornerLightOn: { label: 'Quét sàn trái', subtitle: 'Bàn & Cánh hoa' },
-  columnLightsOn: { label: 'Quét bục gỗ', subtitle: 'Wood Wash' },
-  rimLightOn: { label: 'Viền tóc vàng', subtitle: 'Amber Rim' },
-  backdropLightOn: { label: 'Rọi nón S-WORLD', subtitle: 'Cone Spot' },
-  lanternLightOn: { label: 'Rọi ấm nền', subtitle: 'Warm Spot gốc' },
-};
 
 const ACCENT_PALETTES: { id: AccentPalette; label: string; dotA: string; dotB: string }[] = [
   { id: 'bluePink', label: 'Lam + Hồng', dotA: '#3b82f6', dotB: '#ec4899' },
@@ -460,7 +436,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                   className={`flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
                     active
                       ? scene.id === 'redLivestream'
-                        ? 'bg-rose-700 text-white shadow-sm dark:bg-rose-600'
+                      ? 'bg-amber-700 text-white shadow-sm dark:bg-amber-600'
                         : 'bg-slate-900 text-white shadow-sm dark:bg-amber-500 dark:text-slate-950'
                       : 'bg-slate-100/75 text-slate-700 hover:bg-white hover:text-slate-900 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
                   }`}
@@ -482,7 +458,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                       className={`block truncate text-[10px] ${
                         active
                           ? scene.id === 'redLivestream'
-                            ? 'text-rose-100'
+                            ? 'text-amber-100'
                             : 'text-slate-300 dark:text-slate-900/75'
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
@@ -498,62 +474,38 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
 
         {/* 1. Audio Reactive Mode */}
         {audioAnalyzer && (
-          <AudioControls
-            analyzer={audioAnalyzer}
-            state={state}
-            onChange={onChange}
-            analysis={audioAnalysis}
-            onAnalysisUpdate={onAudioAnalysis}
-            onPlaybackChange={onAudioPlaybackChange}
-          />
-        )}
-
-        {/* Red Livestream Studio Props (Compact Toggles) */}
-        {state.activeScene === 'redLivestream' && (
-          <section aria-label="Đạo cụ Studio Nền Đỏ" className="space-y-2">
-            <h3 className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Đạo Cụ Cảnh Đỏ
-            </h3>
-            <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-900/8 bg-white/75 p-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65">
-              {RED_PROP_TILES.map((prop) => {
-                const Icon = prop.icon;
-                const active = state[prop.key];
-                return (
-                  <button
-                    key={prop.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      onChange((prev) => ({ ...prev, [prop.key]: !prev[prop.key] }))
-                    }
-                    className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl border px-2 py-2 text-center transition-all active:scale-[0.98] ${
-                      active
-                        ? 'border-rose-500/50 bg-rose-50/90 text-rose-900 shadow-sm dark:border-rose-400/45 dark:bg-rose-500/20 dark:text-rose-100'
-                        : 'border-slate-900/8 bg-slate-100/70 text-slate-600 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 ${
-                        active ? 'text-rose-600 dark:text-rose-300' : 'text-slate-400'
-                      }`}
-                    />
-                    <span className="truncate text-[11px] font-bold leading-tight">
-                      {prop.label}
-                    </span>
-                    <span
-                      className={`text-[10px] font-semibold ${
-                        active
-                          ? 'text-rose-700 dark:text-rose-300'
-                          : 'text-slate-400 dark:text-slate-500'
-                      }`}
-                    >
-                      {active ? 'Hiện' : 'Ẩn'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          state.activeScene === 'redLivestream' ? (
+            <details className="group rounded-2xl border border-slate-900/8 bg-white/65 p-2.5 dark:border-white/10 dark:bg-slate-800/55">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 [&::-webkit-details-marker]:hidden">
+                <span>Nhạc &amp; đồng bộ</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-medium text-slate-400">
+                    {state.audioSyncOn ? 'Đang bật' : 'Đang tắt'}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400 transition-transform group-open:rotate-180" />
+                </span>
+              </summary>
+              <div className="mt-2">
+                <AudioControls
+                  analyzer={audioAnalyzer}
+                  state={state}
+                  onChange={onChange}
+                  analysis={audioAnalysis}
+                  onAnalysisUpdate={onAudioAnalysis}
+                  onPlaybackChange={onAudioPlaybackChange}
+                />
+              </div>
+            </details>
+          ) : (
+            <AudioControls
+              analyzer={audioAnalyzer}
+              state={state}
+              onChange={onChange}
+              analysis={audioAnalysis}
+              onAnalysisUpdate={onAudioAnalysis}
+              onPlaybackChange={onAudioPlaybackChange}
+            />
+          )
         )}
 
         {/* Red Livestream Lighting Dashboard (S-WORLD 001 only) */}
@@ -562,7 +514,11 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
         )}
 
         {/* 2. Atmosphere & Intensity Tiles */}
-        <section aria-label="Không khí và cường độ" className="space-y-2.5">
+        <section
+          aria-label="Không khí và cường độ"
+          hidden={state.activeScene === 'redLivestream'}
+          className="space-y-2.5"
+        >
           <div className="flex items-center justify-between gap-2 px-0.5">
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Tông Màu & Cường Độ
@@ -637,7 +593,11 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
         </section>
 
         {/* 2. Light & Effect Tiles Grid */}
-        <section aria-label="Hệ thống đèn studio" className="space-y-2.5">
+        <section
+          aria-label="Hệ thống đèn studio"
+          hidden={state.activeScene === 'redLivestream'}
+          className="space-y-2.5"
+        >
           <h3 className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Cụm Đèn & Hiệu Ứng
           </h3>
@@ -646,12 +606,6 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
             {LIGHT_TILES.map((tile) => {
               const Icon = tile.icon;
               const isOn = Boolean(state[tile.key]);
-              const override =
-                state.activeScene === 'redLivestream'
-                  ? RED_SCENE_TILE_OVERRIDES[tile.key]
-                  : undefined;
-              const displayLabel = override?.label ?? tile.label;
-              const displaySubtitle = override?.subtitle ?? tile.subtitle;
               return (
                 <button
                   key={tile.key}
@@ -689,7 +643,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                     </span>
                   </div>
                   <div className="mt-2 min-w-0">
-                    <div className="truncate text-xs font-bold leading-tight">{displayLabel}</div>
+                    <div className="truncate text-xs font-bold leading-tight">{tile.label}</div>
                     <div
                       className={`truncate text-[10px] ${
                         isOn && tile.tone === 'slate'
@@ -697,7 +651,7 @@ export const LightingConsole: React.FC<LightingConsoleProps> = ({
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {displaySubtitle}
+                      {tile.subtitle}
                     </div>
                   </div>
                 </button>

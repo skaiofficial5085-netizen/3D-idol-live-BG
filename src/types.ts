@@ -192,6 +192,7 @@ export type RedFixtureId =
   | 'rimR'
   | 'corner'
   | 'woodAccent'
+  | 'woodRim'
   | 'leftBeam';
 
 export type RedFixtureGainMap = Record<RedFixtureId, number>;
@@ -210,6 +211,8 @@ export interface LuxuryStudioState {
   redCenterSpotOn: boolean;
   /** Red Studio only: warm floor pool follows the overhead center spot. */
   redCenterFloorWashOn: boolean;
+  /** Red Studio only: soft grazing light that traces the wooden frame edges. */
+  woodRimOn: boolean;
   /** Red Studio only: keep the cone on the active look instead of manual backdrop controls. */
   redConeManual: boolean;
   /** Red Studio only: auto-dim ambient/hemi when the overhead cone gets bright. */

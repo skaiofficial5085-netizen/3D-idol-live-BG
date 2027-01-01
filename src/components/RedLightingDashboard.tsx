@@ -7,6 +7,7 @@ import {
   EyeOff,
   Flame,
   Focus,
+  Flower2,
   Lamp,
   Layers,
   LayoutGrid,
@@ -28,6 +29,7 @@ import {
   RED_COLOR_GRADE_MIN,
   RED_FIXTURE_GAIN_MAX,
   RED_FIXTURE_GAIN_MIN,
+  RED_LEFT_BACKDROP_BEAM,
   RED_LOOK_OPTIONS,
   RED_TRIM_LIMITS,
 } from '../scene/redLightingLooks';
@@ -84,6 +86,7 @@ type RedFixtureToggleKey =
   | 'rimLightOn'
   | 'leftCornerLightOn'
   | 'columnLightsOn'
+  | 'woodRimOn'
   | 'backdropLightOn';
 
 interface RedFixtureRowConfig {
@@ -102,8 +105,20 @@ const RED_FIXTURE_ROWS: RedFixtureRowConfig[] = [
   { id: 'rimL', label: 'Viền trái', subtitle: 'Amber Rim L', toggleKey: 'rimLightOn', icon: Lamp },
   { id: 'rimR', label: 'Viền phải', subtitle: 'Amber Rim R', toggleKey: 'rimLightOn', icon: Lamp },
   { id: 'corner', label: 'Quét sàn trái', subtitle: 'Bàn & cánh hoa', toggleKey: 'leftCornerLightOn', icon: LayoutGrid },
-  { id: 'woodAccent', label: 'Quét bục gỗ', subtitle: 'Wood Wash', toggleKey: 'columnLightsOn', icon: Layers },
-  { id: 'leftBeam', label: 'Chéo góc trái', subtitle: 'Sau tường · theo nón', toggleKey: 'backdropLightOn', icon: Lamp },
+  { id: 'woodAccent', label: 'Tắm sáng gỗ', subtitle: 'Wood Wash', toggleKey: 'columnLightsOn', icon: Layers },
+  { id: 'woodRim', label: 'Viền khung gỗ', subtitle: 'Amber edge grazing', toggleKey: 'woodRimOn', icon: Layers },
+  { id: 'leftBeam', label: 'Phông góc trái', subtitle: '1200 lm · 46,5° · mềm 1,00 · 1,5 m · nhạc 3 s', toggleKey: 'backdropLightOn', icon: Lamp },
+];
+
+type RedPropToggleKey = 'redPetalsOn' | 'redRugOn';
+
+const RED_PROP_TILES: {
+  key: RedPropToggleKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { key: 'redPetalsOn', label: 'Cánh hoa', icon: Flower2 },
+  { key: 'redRugOn', label: 'Thảm', icon: LayoutGrid },
 ];
 
 const RED_CONE_GELS = [
@@ -123,26 +138,46 @@ const LEVEL_LABEL: Record<LightLevel, string> = {
 
 const QUICK_TOGGLES: {
   key:
-    | 'redHideFixtures'
     | 'redAutoContrast'
-    | 'redCinematicFx'
     | 'redColorGrade'
     | 'lightBeamsOn'
-    | 'shadowsEnabled'
-    | 'redCenterSpotOn'
-    | 'redCenterFloorWashOn';
+    | 'redCenterFloorWashOn'
+    | 'woodRimOn';
   label: string;
   desc: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { key: 'redHideFixtures', label: 'Đèn tàn hình', desc: 'Ẩn model, giữ sáng', icon: EyeOff },
-  { key: 'redColorGrade', label: 'Bộ lọc màu phim', desc: 'Grade đỏ điện ảnh', icon: Palette },
-  { key: 'redAutoContrast', label: 'Tương phản tự động', desc: 'Nón mạnh → hạ Ambient', icon: Contrast },
-  { key: 'redCinematicFx', label: 'Cinematic FX', desc: 'Vignette + film grain', icon: Clapperboard },
-  { key: 'lightBeamsOn', label: 'Tia sáng', desc: 'Volumetric beams', icon: SlidersHorizontal },
-  { key: 'shadowsEnabled', label: 'Bóng đổ', desc: 'Đổ bóng thời gian thực', icon: Sun },
-  { key: 'redCenterSpotOn', label: 'Đỉnh rọi giữa', desc: 'Đèn rọi đỉnh trung tâm', icon: Focus },
-  { key: 'redCenterFloorWashOn', label: 'Hắt sàn đèn đỉnh', desc: 'Pool ấm theo đèn đỉnh', icon: Lamp },
+  { key: 'redCenterFloorWashOn', label: 'Hắt sàn', desc: 'Bám đèn đỉnh + master', icon: Lamp },
+  { key: 'woodRimOn', label: 'Viền gỗ', desc: 'Rọi cạnh amber mềm', icon: Layers },
+  { key: 'redAutoContrast', label: 'Tương phản tự động', desc: 'Giữ sân khấu rõ nét', icon: Contrast },
+  { key: 'redColorGrade', label: 'Bộ lọc màu', desc: 'Giữ gỗ ấm tự nhiên', icon: Palette },
+  { key: 'lightBeamsOn', label: 'Tia sáng', desc: 'Thể tích nhẹ theo nhạc', icon: SlidersHorizontal },
+];
+
+const MASTER_LEVELS: { id: LightLevel; label: string }[] = [
+  { id: 'dark', label: 'Thấp' },
+  { id: 'medium', label: 'Cân bằng' },
+  { id: 'bright', label: 'Sáng' },
+];
+
+const EFFECT_TOGGLES: {
+  key: 'redCinematicFx' | 'shadowsEnabled';
+  label: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    key: 'redCinematicFx',
+    label: 'Vignette & grain',
+    description: 'Hiệu ứng phim nhẹ',
+    icon: Clapperboard,
+  },
+  {
+    key: 'shadowsEnabled',
+    label: 'Bóng đổ',
+    description: 'Bóng thời gian thực',
+    icon: Sun,
+  },
 ];
 
 function getActiveConeColor(state: LuxuryStudioState): string {
@@ -153,7 +188,7 @@ function getActiveConeColor(state: LuxuryStudioState): string {
 }
 
 function getPresetFixtureColor(state: LuxuryStudioState, id: RedFixtureId): string {
-  if (id === 'leftBeam') return getActiveConeColor(state);
+  if (id === 'leftBeam') return RED_LEFT_BACKDROP_BEAM.color;
   const presetId = state.redLook === 'auto' ? 'highKeyCrimson' : state.redLook;
   return getRedLookPreset(presetId).fixtures[id].color;
 }
@@ -256,6 +291,8 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
   const resetManual = () => {
     onChange((prev) => ({
       ...prev,
+      redLook: 'auto',
+      level: 'bright',
       redKeyTrim: 1,
       redAmbientTrim: 1,
       redFogTrim: 1,
@@ -268,6 +305,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
       redColorGradeStrength: 1,
       redCenterSpotOn: true,
       redCenterFloorWashOn: true,
+      woodRimOn: true,
       redConeManual: false,
       autoCycleOn: false,
     }));
@@ -279,17 +317,17 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
 
   return (
     <section
-      aria-label="Red Lighting Dashboard S-WORLD 001"
-      className="space-y-2.5 rounded-2xl border border-rose-500/25 bg-gradient-to-b from-rose-50/80 via-white/75 to-white/60 p-2.5 shadow-lg shadow-rose-950/5 backdrop-blur-md dark:border-rose-400/20 dark:from-rose-950/35 dark:via-slate-900/75 dark:to-slate-800/65 dark:shadow-black/20"
+      aria-label="Bảng điều khiển ánh sáng S-WORLD 001"
+      className="space-y-2.5 rounded-2xl border border-amber-700/20 bg-gradient-to-b from-amber-50/80 via-white/75 to-white/60 p-2.5 shadow-lg shadow-amber-950/5 backdrop-blur-md dark:border-amber-300/15 dark:from-amber-950/20 dark:via-slate-900/75 dark:to-slate-800/65 dark:shadow-black/20"
     >
-      <div className="flex items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-[#361018] via-[#57111e] to-[#321017] px-3 py-2.5 text-white shadow-sm">
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-[#21180f] via-[#49331f] to-[#25190f] px-3 py-2.5 text-white shadow-sm">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-100">
-            <Sparkles className="h-3.5 w-3.5" />
+          <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-amber-100">
+            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
             S-WORLD 001 · LIGHT DESK
           </h3>
-          <p className="mt-1 text-[10px] text-rose-100/70">
-            {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Look thủ công'} ·{' '}
+          <p className="mt-1 text-[10px] text-amber-100/70">
+            {state.redLook === 'auto' ? 'Ảnh mặc định · chuyển động theo nhạc' : 'Look thủ công'} ·{' '}
             {LEVEL_LABEL[state.level]}
           </p>
         </div>
@@ -302,12 +340,45 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
           <button
             type="button"
             onClick={resetManual}
-            title="Đặt lại các chỉnh tay của Red về mặc định"
+            title="Khôi phục look và cường độ mặc định"
             className="flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 py-1.5 text-[10px] font-semibold text-white transition-colors hover:bg-white/20 active:scale-[0.98]"
           >
             <RotateCcw className="h-3 w-3" />
-            Reset
+            Mặc định
           </button>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-amber-700/15 bg-white/65 p-2.5 dark:border-amber-300/10 dark:bg-slate-900/45">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+            Cường độ tổng
+          </span>
+          <span className="text-[9.5px] text-slate-500 dark:text-slate-400">
+            Đèn sàn đi cùng mức này
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {MASTER_LEVELS.map((level) => {
+            const active = state.level === level.id;
+            return (
+              <button
+                key={level.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  onChange((prev) => ({ ...prev, level: level.id, autoCycleOn: false }))
+                }
+                className={`cursor-pointer rounded-lg px-2 py-2 text-[11px] font-bold transition-all active:scale-[0.98] ${
+                  active
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'bg-slate-100/80 text-slate-600 hover:bg-white hover:text-slate-900 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {level.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -315,10 +386,10 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Chọn look
+            Chế độ ánh sáng
           </span>
           <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            {state.redLook === 'auto' ? 'Tự động theo nhạc' : 'Thủ công'}
+            {state.redLook === 'auto' ? 'Mặc định · theo nhạc' : 'Thủ công'}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -332,7 +403,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                 onClick={() => applyLook(look.id)}
                 className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
                   active
-                    ? 'border-rose-500/60 bg-rose-600 text-white shadow-sm dark:border-rose-400/50 dark:bg-rose-600'
+                    ? 'border-amber-500/60 bg-amber-500 text-slate-950 shadow-sm dark:border-amber-300/50 dark:bg-amber-400'
                     : 'border-slate-900/8 bg-slate-100/75 text-slate-700 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/55 dark:text-slate-300 dark:hover:bg-slate-700/80 dark:hover:text-white'
                 }`}
               >
@@ -348,7 +419,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                   <span className="block truncate text-xs font-bold leading-tight">{look.label}</span>
                   <span
                     className={`block truncate text-[10px] ${
-                      active ? 'text-rose-100' : 'text-slate-500 dark:text-slate-400'
+                      active ? 'text-slate-800/80' : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     {look.subtitle}
@@ -360,12 +431,11 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
         </div>
       </div>
 
-      {/* Quick cinematic toggles */}
+      {/* Main lighting controls */}
       <div className="grid grid-cols-2 gap-1.5">
         {QUICK_TOGGLES.map((item) => {
           const Icon = item.icon;
           const active = Boolean(state[item.key]);
-          const effectiveActive = active;
           return (
             <button
               key={item.key}
@@ -373,11 +443,9 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
               aria-pressed={active}
               onClick={() => onChange((prev) => ({ ...prev, [item.key]: !prev[item.key], autoCycleOn: false }))}
               className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
-                effectiveActive
-                  ? 'border-rose-500/50 bg-rose-600/90 text-white shadow-sm dark:border-rose-400/45 dark:bg-rose-600/80'
-                  : active
-                    ? 'border-amber-500/40 bg-amber-50/80 text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/12 dark:text-amber-100'
-                    : 'border-slate-900/8 bg-white/60 text-slate-600 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/50 dark:text-slate-300 dark:hover:bg-slate-800'
+                active
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-950 shadow-sm dark:border-amber-300/35 dark:bg-amber-400/15 dark:text-amber-100'
+                  : 'border-slate-900/8 bg-white/60 text-slate-600 hover:bg-white hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/50 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -385,11 +453,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                 <span className="block truncate text-[11px] font-bold leading-tight">{item.label}</span>
                 <span
                   className={`block truncate text-[9.5px] leading-tight ${
-                    effectiveActive
-                      ? 'text-rose-100'
-                      : active
-                        ? 'text-amber-700/80 dark:text-amber-200/75'
-                        : 'text-slate-400 dark:text-slate-500'
+                    active ? 'text-amber-800/80 dark:text-amber-200/75' : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
                   {item.desc}
@@ -400,11 +464,36 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
         })}
       </div>
 
+      <div className="grid grid-cols-2 gap-1.5" aria-label="Đạo cụ sân khấu">
+        {RED_PROP_TILES.map((prop) => {
+          const Icon = prop.icon;
+          const active = state[prop.key];
+          return (
+            <button
+              key={prop.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() =>
+                onChange((prev) => ({ ...prev, [prop.key]: !prev[prop.key] }))
+              }
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[10px] font-semibold transition-all active:scale-[0.98] ${
+                active
+                  ? 'border-amber-500/40 bg-amber-50/80 text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-100'
+                  : 'border-slate-900/8 bg-white/55 text-slate-500 hover:bg-white dark:border-white/10 dark:bg-slate-900/45 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{prop.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Crimson colour grade strength */}
       <label
         className={`flex min-w-0 flex-col gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition-opacity ${
           state.redColorGrade
-            ? 'border-rose-400/30 bg-rose-50/60 text-rose-900 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-100'
+            ? 'border-amber-400/30 bg-amber-50/60 text-amber-950 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-100'
             : 'border-slate-900/8 bg-white/55 text-slate-400 opacity-60 dark:border-white/10 dark:bg-slate-900/45 dark:text-slate-500'
         }`}
       >
@@ -550,7 +639,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium ${
             state.redAutoContrast
-              ? 'border-rose-400/30 bg-rose-50/70 text-rose-800 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-200'
+              ? 'border-amber-400/30 bg-amber-50/70 text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200'
               : 'border-slate-900/8 bg-slate-100/60 text-slate-500 dark:border-white/10 dark:bg-slate-900/40 dark:text-slate-400'
           }`}
         >
@@ -560,15 +649,6 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
               ? 'Nón càng sáng → Ambient/Hemi tự hạ (tối đa 58%)'
               : 'Tự động hạ Ambient/Hemi đang tắt'}
           </span>
-          <button
-            type="button"
-            onClick={() =>
-              onChange((prev) => ({ ...prev, redAutoContrast: !prev.redAutoContrast }))
-            }
-            className="shrink-0 cursor-pointer font-bold underline decoration-dotted underline-offset-2"
-          >
-            {state.redAutoContrast ? 'Tắt' : 'Bật'}
-          </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -609,6 +689,46 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
             onChange={(value) => updateTrim('redExposureTrim', value)}
           />
         </div>
+        </div>
+      </details>
+
+      <details className="group rounded-xl border border-slate-900/8 bg-white/60 p-2.5 dark:border-white/10 dark:bg-slate-900/45">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Hiệu ứng phụ
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 text-slate-400 transition-transform group-open:rotate-180 dark:text-slate-500" />
+        </summary>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {EFFECT_TOGGLES.map((effect) => {
+            const Icon = effect.icon;
+            const active = state[effect.key];
+            return (
+              <button
+                key={effect.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  onChange((prev) => ({
+                    ...prev,
+                    [effect.key]: !prev[effect.key],
+                    autoCycleOn: false,
+                  }))
+                }
+                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                  active
+                    ? 'border-amber-500/30 bg-amber-50/80 text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-100'
+                    : 'border-slate-900/8 bg-white/55 text-slate-500 dark:border-white/10 dark:bg-slate-900/45 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate text-[10px] font-bold">{effect.label}</span>
+                  <span className="block truncate text-[9px] opacity-75">{effect.description}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       </details>
 
@@ -681,7 +801,10 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
                         </span>
                       )}
                     </span>
-                    <span className="block truncate text-[9.5px] text-slate-500 dark:text-slate-400">
+                    <span
+                      title={row.subtitle}
+                      className="block truncate text-[9.5px] text-slate-500 dark:text-slate-400"
+                    >
                       {row.subtitle}
                     </span>
                   </span>

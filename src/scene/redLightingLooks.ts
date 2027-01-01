@@ -16,6 +16,14 @@ export interface RedLookBackdropPreset {
   distance: number;
 }
 
+export const RED_LEFT_BACKDROP_BEAM: RedLookBackdropPreset = {
+  color: '#ff9a45',
+  powerLumens: 1200,
+  angleDeg: 46.5,
+  penumbra: 1,
+  distance: 1.5,
+};
+
 export interface RedLookPreset {
   id: RedLookPresetId;
   label: string;
@@ -44,6 +52,7 @@ export const RED_LOOK_FIXTURE_IDS: readonly RedLookFixtureId[] = [
   'rimR',
   'corner',
   'woodAccent',
+  'woodRim',
   'leftBeam',
 ];
 
@@ -78,6 +87,7 @@ export function createDefaultRedFixtureGains(): Record<RedLookFixtureId, number>
     rimR: 1,
     corner: 1,
     woodAccent: 1,
+    woodRim: 1,
     leftBeam: 1,
   };
 }
@@ -126,30 +136,30 @@ export function computeRedConeSpotIntensity(
 export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
   highKeyCrimson: {
     id: 'highKeyCrimson',
-    label: 'Crimson Sáng',
-    subtitle: 'High-key đỏ',
-    swatch: ['#ff3344', '#7d050d'],
-    background: '#6c2f22',
-    fogDensity: 0.028,
-    exposure: 0.94,
-    envIntensity: 0.16,
-    ambient: { intensity: 0.38, color: '#fffaf5' },
-    hemi: { intensity: 0.88, sky: '#fffaf6', ground: '#3b3028' },
-    key: { intensity: 1.65, color: '#fffaf4' },
+    label: 'Ảnh tham chiếu',
+    subtitle: 'Ấm trung tính',
+    swatch: ['#e4a25d', '#52251c'],
+    background: '#633425',
+    fogDensity: 0.026,
+    exposure: 0.97,
+    envIntensity: 0.18,
+    ambient: { intensity: 0.48, color: '#fffaf5' },
+    hemi: { intensity: 1, sky: '#fffaf6', ground: '#3b3028' },
+    key: { intensity: 1.8, color: '#fffaf4' },
     fixtures: {
-      warmSpot: { intensity: 1.35, color: '#ffb56b' },
-      fill: { intensity: 0.95, color: '#f4f0e8' },
-      top: { intensity: 1.72, color: '#fffaf2' },
+      warmSpot: { intensity: 1.5, color: '#ffbd7e' },
+      fill: { intensity: 1.05, color: '#f7f2e9' },
+      top: { intensity: 1.85, color: '#fffaf2' },
       centerSpot: { intensity: 5.6, color: '#fff7ed' },
       rimL: { intensity: 2.0, color: '#ffb257' },
       rimR: { intensity: 2.1, color: '#ffd080' },
       corner: { intensity: 1.9, color: '#f4bd86' },
       woodAccent: { intensity: 1.9, color: '#e9bd91' },
-      leftBeam: { intensity: 2.2, color: '#ff3344' },
+      woodRim: { intensity: 1.25, color: '#ffddb0' },
+      leftBeam: { intensity: 2.0, color: '#c45b43' },
     },
     backdrop: {
-      // Default overhead cone: warm orange (matches the reference HTML spotlight beam).
-      color: '#ff8a3c',
+      color: '#e89153',
       powerLumens: 150,
       angleDeg: 40,
       penumbra: 0.68,
@@ -179,6 +189,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 2.35, color: '#ffd27a' },
       corner: { intensity: 0.6, color: '#2f55ff' },
       woodAccent: { intensity: 0.75, color: '#2d46d6' },
+      woodRim: { intensity: 1.1, color: '#ffcf8c' },
       leftBeam: { intensity: 2.6, color: '#3b5dff' },
     },
     backdrop: {
@@ -212,6 +223,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 5.0, color: '#ffd582' },
       corner: { intensity: 0.65, color: '#ff8a45' },
       woodAccent: { intensity: 1.05, color: '#ff9d55' },
+      woodRim: { intensity: 1.1, color: '#ffc77f' },
       leftBeam: { intensity: 2.4, color: '#e01b7a' },
     },
     backdrop: {
@@ -245,6 +257,7 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 3.1, color: '#b252ff' },
       corner: { intensity: 1.15, color: '#7a2cff' },
       woodAccent: { intensity: 1.55, color: '#a437ff' },
+      woodRim: { intensity: 1.0, color: '#ffd29a' },
       leftBeam: { intensity: 2.5, color: '#c026ff' },
     },
     backdrop: {
@@ -259,10 +272,10 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
   },
   fullStageReveal: {
     id: 'fullStageReveal',
-    label: 'Full Reveal',
-    subtitle: 'Bung đỏ toàn sân',
-    swatch: ['#ff3b45', '#8a0610'],
-    background: '#762d23',
+    label: 'Mở rộng sân khấu',
+    subtitle: 'Sáng rộng · giữ tông gỗ',
+    swatch: ['#f0b66e', '#713b2b'],
+    background: '#713b2b',
     fogDensity: 0.023,
     exposure: 1.02,
     envIntensity: 0.22,
@@ -278,10 +291,11 @@ export const RED_LOOK_PRESETS: Record<RedLookPresetId, RedLookPreset> = {
       rimR: { intensity: 2.9, color: '#ffd27a' },
       corner: { intensity: 2.35, color: '#f4c18c' },
       woodAccent: { intensity: 2.55, color: '#e9bd91' },
-      leftBeam: { intensity: 2.4, color: '#ed4030' },
+      woodRim: { intensity: 1.65, color: '#ffe0b6' },
+      leftBeam: { intensity: 2.2, color: '#cf6448' },
     },
     backdrop: {
-      color: '#e64a38',
+      color: '#d57a4f',
       powerLumens: 200,
       angleDeg: 45,
       penumbra: 0.72,
@@ -300,16 +314,22 @@ export const RED_LOOK_OPTIONS: {
 }[] = [
   {
     id: 'auto',
-    label: 'Tự động',
-    subtitle: 'Theo nhịp nhạc',
-    swatch: ['#ff4d5a', '#3a0710'],
+    label: 'Ảnh + nhạc',
+    subtitle: 'Tĩnh khi nghỉ · chuyển động mềm',
+    swatch: ['#e4a25d', '#52251c'],
   },
-  ...Object.values(RED_LOOK_PRESETS).map((preset) => ({
-    id: preset.id as RedLookId,
-    label: preset.label,
-    subtitle: preset.subtitle,
-    swatch: preset.swatch,
-  })),
+  {
+    id: 'highKeyCrimson',
+    label: 'Ảnh tĩnh',
+    subtitle: 'Khóa look mặc định',
+    swatch: RED_LOOK_PRESETS.highKeyCrimson.swatch,
+  },
+  {
+    id: 'fullStageReveal',
+    label: RED_LOOK_PRESETS.fullStageReveal.label,
+    subtitle: RED_LOOK_PRESETS.fullStageReveal.subtitle,
+    swatch: RED_LOOK_PRESETS.fullStageReveal.swatch,
+  },
 ];
 
 export function isRedLookPresetId(id: RedLookId): id is RedLookPresetId {

@@ -19,9 +19,8 @@ import {
 import { RedLightingManager } from '../scene/RedLightingManager';
 
 /**
- * Crimson film colour grade for Red Studio S-WORLD 001.
- * Runs after tone-mapping/output so it works on display sRGB values: mild S-curve
- * contrast, rich red/magenta saturation, warm crimson shadows and cream highlights.
+ * Neutral-warm film grade for Red Studio S-WORLD 001.
+ * Runs after tone-mapping/output, preserving source hues while softening highlights.
  */
 const RED_COLOR_GRADE_SHADER = {
   uniforms: {
@@ -45,45 +44,23 @@ const RED_COLOR_GRADE_SHADER = {
       vec3 src = clamp(texel.rgb, 0.0, 1.0);
       vec3 c = src;
 
-      // Filmic S-curve: deeper blacks and punchier highlights without clipping.
+      // Gentle filmic contrast without shifting neutral surfaces toward red.
       vec3 sCurve = c * c * (3.0 - 2.0 * c);
-      c = mix(c, sCurve, 0.42);
+      c = mix(c, sCurve, 0.3);
 
-      // Push saturation so crimson walls, magenta petals and red wood pop.
-      // Kept moderate so the rust-brown studio backdrop keeps its texture.
       float luma = dot(c, vec3(0.299, 0.587, 0.114));
-      float saturation = mix(1.14, 1.04, smoothstep(0.55, 0.95, luma));
+      float saturation = mix(1.04, 0.98, smoothstep(0.45, 0.95, luma));
       c = mix(vec3(luma), c, saturation);
 
-      // Selective red/magenta richness: strengthen warm dominant colours while
-      // keeping magenta petals vivid (high red + high blue, low green).
-      float redDom = clamp((c.r - max(c.g, c.b)) * 2.1, 0.0, 1.0);
-      float magentaDom = clamp((min(c.r, c.b) - c.g) * 2.2, 0.0, 1.0);
-      c.r = c.r * (1.0 + 0.08 * redDom);
-      c.g = c.g * (1.0 - 0.05 * redDom);
-      c.b = c.b * (1.0 + 0.03 * redDom);
+      // Keep whites and skin neutral; reserve a very subtle amber bias for highlights.
+      float highMask = smoothstep(0.62, 0.94, luma);
+      vec3 warmHighlight = c * vec3(1.008, 1.004, 0.994);
+      c = mix(c, warmHighlight, highMask * 0.22);
 
-      // Crimson split-tone: warm mid-tones toward electric red/orange, keep
-      // magenta petals purple and protect bright skin/whites as warm cream.
-      float tonedLuma = dot(c, vec3(0.299, 0.587, 0.114));
-      float highMask = smoothstep(0.76, 1.0, tonedLuma);
-      vec3 crimsonMid = vec3(
-        c.r * 1.01 + 0.004,
-        c.g * 0.87 + 0.003,
-        c.b * mix(0.82, 1.05, magentaDom)
-      );
-      vec3 creamHigh = vec3(c.r * 1.005 + 0.001, c.g * 0.985 + 0.002, c.b * 0.95);
-      c = mix(crimsonMid, creamHigh, highMask * 0.56);
-
-      // Deep burgundy shadows with a hint of red, never flat grey.
-      float shadowMask = (1.0 - smoothstep(0.0, 0.34, tonedLuma)) * (1.0 - magentaDom * 0.4);
-      c += vec3(0.032, 0.002, 0.004) * shadowMask;
-      c.r += 0.010 * highMask;
-      c.b -= 0.010 * highMask;
-
-      // Crush the lowest values slightly and deepen mids so blacks read glossy.
-      c = max(c - 0.014, 0.0);
-      c = pow(clamp(c, 0.0, 1.0), vec3(1.07));
+      float shadowMask = 1.0 - smoothstep(0.02, 0.32, luma);
+      c += vec3(0.0025, 0.0023, 0.002) * shadowMask;
+      c = max(c - 0.006, 0.0);
+      c = pow(clamp(c, 0.0, 1.0), vec3(1.025));
 
       vec3 graded = mix(src, c, clamp(uStrength, 0.0, 1.0));
       gl_FragColor = vec4(graded, texel.a);

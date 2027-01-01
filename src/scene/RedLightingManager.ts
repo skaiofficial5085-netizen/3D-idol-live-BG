@@ -99,14 +99,14 @@ const HARD_AMBER_HIGHLIGHT_HEX = 0xffd180;
 
 // S-WORLD 001 Emotional Mood Color Table (Section 3)
 const MOOD_PALETTES = {
-  idleCrimson: { backdrop: 0x73040b, wash: 0xffe4c4 },
+  idleCrimson: { backdrop: 0x7a2b1c, wash: 0xffe4c4 },
   ancientBlue: { backdrop: 0x2563eb, wash: 0x5b6ee1 },
   ancientViolet: { backdrop: 0x7c3aed, wash: 0x6d5ce7 },
   retroAmber: { backdrop: 0xf97316, wash: 0xf59e0b },
   retroGold: { backdrop: 0xfbbf24, wash: 0xd97706 },
   hiphopPink: { backdrop: 0xdb2777, wash: 0xd946ef },
   hiphopPurple: { backdrop: 0xa855f7, wash: 0xc026d3 },
-  climaxCrimson: { backdrop: 0xdc2626, wash: 0xef4444 },
+  climaxCrimson: { backdrop: 0xdc2626, wash: 0xffc184 },
 } as const;
 
 const RED_VOLUMETRIC_VERTEX_SHADER = /* glsl */ `

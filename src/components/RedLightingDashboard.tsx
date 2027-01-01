@@ -437,7 +437,7 @@ export const RedLightingDashboard: React.FC<RedLightingDashboardProps> = ({ stat
           className="studio-range w-full"
         />
         <span className="text-[9.5px] leading-tight opacity-80">
-          Mặc định 100%: đỏ crimson đậm, bóng tối sâu, highlight kem ấm và cánh hoa magenta.
+          Giữ màu gỗ và vùng sáng tự nhiên; sắc đỏ tập trung ở phông và điểm nhấn.
         </span>
       </label>
 

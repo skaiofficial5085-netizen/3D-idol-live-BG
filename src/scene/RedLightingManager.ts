@@ -220,6 +220,9 @@ export class RedLightingManager {
   private readonly floorWashAmber = new THREE.Color('#ffb66b');
   private readonly floorWashColor = new THREE.Color();
   private floorWashEnabled = true;
+  private readonly referenceWoodSpot: THREE.SpotLight;
+  private startReferenceWoodIntensity = 0;
+  private targetReferenceWoodIntensity = 0;
 
   // Group 3: Overhead Tight Backdrop Cone Spot (Barn Doors aimed straight down at S-WORLD 001)
   private readonly backdropRig = new THREE.Group();
@@ -473,6 +476,19 @@ export class RedLightingManager {
     this.floorWashSpot.target = this.floorWashTarget;
     this.floorWashSpot.visible = false;
     this.lightRig.add(this.floorWashSpot, this.floorWashTarget);
+
+    this.referenceWoodSpot = new THREE.SpotLight(
+      '#ffd1a3',
+      0,
+      12,
+      THREE.MathUtils.degToRad(38),
+      0.94,
+      1.4
+    );
+    this.referenceWoodSpot.position.set(-2.55, 4.35, 2.4);
+    this.referenceWoodSpot.target.position.set(-0.05, 1.15, -0.65);
+    this.referenceWoodSpot.target.updateMatrixWorld();
+    this.lightRig.add(this.referenceWoodSpot, this.referenceWoodSpot.target);
 
     // Group 5: Ambient / Hemisphere (controls Open High-Key vs Deep Void Solo contrast)
     this.ambientLight = new THREE.AmbientLight(
@@ -972,6 +988,8 @@ export class RedLightingManager {
       : 0;
     this.targetHemi = state.ambientLightOn ? look.hemi.intensity * lightScale * ambientTrim : 0;
     this.targetKey = state.keyLightOn ? look.key.intensity * lightScale * keyTrim : 0;
+    this.targetReferenceWoodIntensity =
+      this.activeLookId === 'highKeyCrimson' ? 0.8 * lightScale * keyTrim : 0;
     const exposureLevelScale = level === 'dark' ? 0.92 : level === 'medium' ? 0.96 : 1;
     this.targetExposure = look.exposure * exposureLevelScale * exposureTrim;
     this.targetEnvIntensity = state.ambientLightOn ? look.envIntensity * ambientTrim : 0.02;
@@ -1097,6 +1115,7 @@ export class RedLightingManager {
     this.startAmbient = this.ambientLight.intensity;
     this.startHemi = this.hemiLight.intensity;
     this.startKey = this.keyLight.intensity;
+    this.startReferenceWoodIntensity = this.referenceWoodSpot.intensity;
     this.startExposure = this.renderer.toneMappingExposure;
     this.startEnvIntensity = this.scene.environmentIntensity;
     this.startFogDensity = this.fog.density;
@@ -1864,6 +1883,12 @@ export class RedLightingManager {
     );
     this.hemiLight.intensity = THREE.MathUtils.lerp(this.startHemi, this.targetHemi, progress);
     this.keyLight.intensity = THREE.MathUtils.lerp(this.startKey, this.targetKey, progress);
+    this.referenceWoodSpot.intensity = THREE.MathUtils.lerp(
+      this.startReferenceWoodIntensity,
+      this.targetReferenceWoodIntensity,
+      progress
+    );
+    this.referenceWoodSpot.visible = this.referenceWoodSpot.intensity > 0.002;
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
       this.startExposure,
       this.targetExposure,

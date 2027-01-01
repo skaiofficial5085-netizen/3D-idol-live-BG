@@ -119,8 +119,8 @@ export function buildRedLivestreamStudioScene(options: {
       const amp = 1 + rnd() * 5;
       const ph = rnd() * 7;
       const k = 0.004 + rnd() * 0.012;
-      g.strokeStyle = `rgba(75,38,12,${0.08 + rnd() * 0.3})`;
-      g.lineWidth = 0.5 + rnd() * 1.8;
+      g.strokeStyle = `rgba(75,38,12,${0.06 + rnd() * 0.18})`;
+      g.lineWidth = 0.4 + rnd() * 1.4;
       g.beginPath();
       for (let x = 0; x <= 1024; x += 16) {
         const y = y0 + Math.sin(x * k + ph) * amp;
@@ -129,23 +129,32 @@ export function buildRedLivestreamStudioScene(options: {
       }
       g.stroke();
     }
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       const x = rnd() * 1024;
       const y = rnd() * 256;
       for (let r = 10; r > 1; r -= 2.5) {
-        g.strokeStyle = 'rgba(70,32,10,.35)';
+        g.strokeStyle = 'rgba(70,32,10,.22)';
         g.beginPath();
         g.ellipse(x, y, r * 2, r * 0.8, 0, 0, 7);
         g.stroke();
       }
-      g.fillStyle = 'rgba(60,28,10,.6)';
+      g.fillStyle = 'rgba(60,28,10,.4)';
       g.beginPath();
-      g.ellipse(x, y, 5, 3, 0, 0, 7);
+      g.ellipse(x, y, 4, 2.5, 0, 0, 7);
       g.fill();
     }
-    for (let i = 0; i < 260; i++) {
-      g.fillStyle = rnd() < 0.5 ? 'rgba(255,232,190,.22)' : 'rgba(50,25,8,.25)';
-      g.fillRect(rnd() * 1024, rnd() * 256, 2 + rnd() * 26, 1 + rnd() * 1.4);
+    for (let i = 0; i < 280; i++) {
+      g.strokeStyle =
+        rnd() < 0.58
+          ? `rgba(203,132,80,${0.1 + rnd() * 0.18})`
+          : `rgba(50,25,8,${0.14 + rnd() * 0.18})`;
+      g.lineWidth = 0.6 + rnd() * 0.9;
+      const x = rnd() * 1024;
+      const y = rnd() * 256;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + 8 + rnd() * 48, y + (rnd() - 0.5) * 2);
+      g.stroke();
     }
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -158,38 +167,32 @@ export function buildRedLivestreamStudioScene(options: {
   const X = (sx: number, z: number) => ((sx - 48 - ref.cx) * z) / ref.f;
   const Y = (sy: number, z: number) => ref.camH - ((sy - 481 - ref.cy) * z) / ref.f;
 
-  const woods = ['#80563e', '#926248', '#704a34', '#a36f4f'].map(
-    (b) =>
+  const woods = [
+    { color: '#96502B', roughness: 0.78 },
+    { color: '#B86A37', roughness: 0.72 },
+    { color: '#63351F', roughness: 0.84 },
+    { color: '#794026', roughness: 0.8 },
+  ].map(
+    ({ color, roughness }) =>
       new THREE.MeshStandardMaterial({
-        map: woodTexture(b),
-        roughness: 0.72,
+        map: woodTexture(color),
+        roughness,
         metalness: 0,
       })
   );
-  const woodGain = new THREE.Vector3(0.94, 1.02, 0.86);
-  const woodOff = new THREE.Vector3(-2 / 255, 0, -4 / 255);
-  woods.forEach((mat) => {
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.gain = { value: woodGain };
-      shader.uniforms.off = { value: woodOff };
-      shader.fragmentShader =
-        'uniform vec3 gain, off;\n' +
-        shader.fragmentShader.replace(
-          '#include <colorspace_fragment>',
-          '#include <colorspace_fragment>\n  gl_FragColor.rgb = clamp(gl_FragColor.rgb * gain + off, 0., 1.);'
-        );
-    };
-  });
-  const pickWood = () => woods[Math.floor(rnd() * woods.length)];
+  const pickWood = () => {
+    const variation = rnd();
+    return woods[variation < 0.5 ? 0 : variation < 0.76 ? 1 : variation < 0.91 ? 2 : 3];
+  };
 
   const root = new THREE.Group();
   const stage = new THREE.Group();
   root.add(stage);
 
   const edgeMat = new THREE.LineBasicMaterial({
-    color: '#2a1206',
+    color: '#4b2818',
     transparent: true,
-    opacity: 0.4,
+    opacity: 0.28,
   });
 
   const grainUV = (geo: THREE.BoxGeometry, size: [number, number, number]) => {
@@ -521,7 +524,7 @@ export function buildRedLivestreamStudioScene(options: {
   const createRoomMaterial = (kind: 'back' | 'side' | 'floor' | 'ceil') => {
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.93,
+      roughness: kind === 'floor' ? 0.97 : 0.93,
       metalness: 0,
       envMapIntensity: 0,
       side: THREE.DoubleSide,
